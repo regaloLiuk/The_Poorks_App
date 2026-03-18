@@ -1,0 +1,38 @@
+/* Tailwind CSS v4 — sintassi CSS-first: niente @tailwind directives */
+@import "tailwindcss";
+
+/* Design tokens del progetto definiti tramite @theme */
+@theme {
+  /* Palette primaria */
+  --color-primary: oklch(0.6 0.2 270);
+  --color-primary-foreground: oklch(1 0 0);
+
+  /* Superfici */
+  --color-background: oklch(0.98 0 0);
+  --color-surface: oklch(0.96 0 0);
+  --color-foreground: oklch(0.1 0 0);
+
+  /* Accenti */
+  --color-accent: oklch(0.7 0.15 30);
+  --color-muted: oklch(0.6 0 0);
+
+  /* Dark mode overrides */
+  .dark {
+    --color-background: oklch(0.1 0 0);
+    --color-surface: oklch(0.15 0 0);
+    --color-foreground: oklch(0.95 0 0);
+    --color-muted: oklch(0.5 0 0);
+  }
+
+  /* Typography scale */
+  --font-size-xs: 11px;
+  --font-size-sm: 13px;
+  --font-size-base: 15px;
+  --font-size-lg: 17px;
+  --font-size-xl: 20px;
+  --font-size-2xl: 24px;
+  --font-size-3xl: 30px;
+
+  /* Spacing extra */
+  --spacing-safe: env(safe-area-inset-bottom);
+}
