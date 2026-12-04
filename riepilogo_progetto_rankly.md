@@ -91,6 +91,15 @@ Il repository `rankly-android/` contiene la base e i flussi MVP Android implemen
   * Stato di caricamento/errore esplicito, nickname locale e identità UUID salvati su DataStore; preview Compose con dati mock.
   * Sottoscrizione Realtime ai cambiamenti PostgreSQL; richiede la replica abilitata nel progetto Supabase.
 
+* **Layout aggiornato:**
+  * Primo avvio con scelta completa tra creazione e ingresso in un gruppo.
+  * Creazione del gruppo con nome, logo, categoria 1, categoria 2, bonus, scala e commenti.
+  * Avatar personale caricabile da galleria sia in onboarding sia nella pagina Profilo.
+  * Dashboard con ricercatore, filtri per soggetti Reale/Fantasia e selettore tra gruppi salvati.
+  * Badge con numero di soggetti pendenti nella sezione Da Valutare.
+  * Form di valutazione con campi del soggetto esistente bloccati in sola lettura e salvataggio in evidenza.
+  * Social wall, dettaglio soggetto e pagine secondarie nel tema Dark-First Bento.
+
 Per eseguire le operazioni remote occorrono `SUPABASE_URL` e `SUPABASE_ANON_KEY` in `local.properties` e le policy RLS da definire per l'installazione di destinazione. Il repository non contiene credenziali.
 
 ---

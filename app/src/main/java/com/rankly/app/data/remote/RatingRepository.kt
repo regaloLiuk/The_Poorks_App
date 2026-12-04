@@ -2,6 +2,7 @@ package com.rankly.app.data.remote
 
 import com.rankly.app.domain.model.FriendGroup
 import com.rankly.app.domain.model.GroupLeaderboardEntry
+import com.rankly.app.domain.model.GroupMember
 import com.rankly.app.domain.model.Rating
 import com.rankly.app.domain.model.RatingUpsert
 import com.rankly.app.domain.model.SubjectInsert
@@ -40,6 +41,43 @@ class RatingRepository {
         client.from("subject_instances").select(Columns.ALL) {
             filter { eq("group_id", groupId) }
         }.decodeList()
+
+    /**
+     * Recupera i membri effettivi di un gruppo tramite l'amministratore e i dispositivi
+     * che hanno espresso almeno un voto sui soggetti del gruppo.
+     */
+    suspend fun groupMembers(group: FriendGroup): List<GroupMember> {
+        val subjects = subjectsForGroup(group.id ?: return listOf(
+            GroupMember(group.createdByDeviceId, "Amministratore", true)
+        ))
+        val subjectIds = subjects.mapNotNull { it.id }.toSet()
+        val ratings = if (subjectIds.isEmpty()) {
+            emptyList()
+        } else {
+            client.from("ratings").select(Columns.ALL).decodeList<Rating>()
+                .filter { it.subjectInstanceId in subjectIds }
+        }
+        val memberMap = linkedMapOf<String, GroupMember>()
+        memberMap[group.createdByDeviceId] = GroupMember(
+            deviceId = group.createdByDeviceId,
+            nickname = "Amministratore",
+            isAdmin = true
+        )
+        ratings.forEach { rating ->
+            if (rating.isAnonymous) {
+                memberMap.putIfAbsent(
+                    rating.deviceId,
+                    GroupMember(rating.deviceId, "Utente Anonimo")
+                )
+            } else {
+                val nickname = rating.authorNickname?.takeIf { it.isNotBlank() } ?: "Valutatore"
+                memberMap[rating.deviceId] = GroupMember(rating.deviceId, nickname)
+            }
+        }
+        return memberMap.values.sortedWith(
+            compareByDescending<GroupMember> { it.isAdmin }.thenBy { it.nickname }
+        )
+    }
 
     suspend fun ratingsForSubject(subjectId: String): List<Rating> =
         client.from("ratings").select(Columns.ALL) {

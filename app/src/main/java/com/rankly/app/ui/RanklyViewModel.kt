@@ -13,6 +13,7 @@ import com.rankly.app.domain.model.Rating
 import com.rankly.app.domain.model.SubjectInstance
 import com.rankly.app.domain.model.SubjectType
 import com.rankly.app.domain.model.SubjectWithRating
+import com.rankly.app.domain.model.GroupMember
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
@@ -36,9 +37,12 @@ data class RanklyUiState(
     val isSubmitting: Boolean = false,
     val deviceId: String = "",
     val nickname: String = "",
+    val avatarUri: String = "",
     val personalRatings: List<SubjectWithRating> = emptyList(),
     val groups: List<FriendGroup> = emptyList(),
     val leaderboards: Map<String, List<GroupLeaderboardEntry>> = emptyMap(),
+    val pendingSubjects: Map<String, List<SubjectInstance>> = emptyMap(),
+    val groupMembers: Map<String, List<GroupMember>> = emptyMap(),
     val detail: SubjectDetailData? = null,
     val error: String? = null,
     val notice: String? = null
@@ -62,11 +66,13 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val deviceId = preferences.getOrCreateDeviceId()
                 val nickname = preferences.nicknameFlow.first()
+                val avatarUri = preferences.avatarUriFlow.first()
                 if (!SupabaseClientProvider.isConfigured) {
                     mutableState.value = mutableState.value.copy(
                         isLoading = false,
                         deviceId = deviceId,
                         nickname = nickname,
+                        avatarUri = avatarUri,
                         error = "Supabase non configurato. Inserisci SUPABASE_URL e SUPABASE_ANON_KEY in local.properties."
                     )
                     return@launch
@@ -78,6 +84,16 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                     group.id?.let { id -> id to ratingsRepository.groupLeaderboard(id) }
                 }.toMap()
                 val personal = ratingsRepository.personalRatings(deviceId)
+                val members = groups.mapNotNull { group ->
+                    group.id?.let { id -> id to ratingsRepository.groupMembers(group) }
+                }.toMap()
+                val ratedSubjectIds = personal.map { it.subject.id }.toSet()
+                val pending = groups.mapNotNull { group ->
+                    group.id?.let { id ->
+                        id to ratingsRepository.subjectsForGroup(id)
+                            .filter { subject -> subject.id != null && subject.id !in ratedSubjectIds }
+                    }
+                }.toMap()
                 val openDetail = mutableState.value.detail
                 val refreshedDetail = openDetail?.let { detail ->
                     detail.subject.id?.let { id ->
@@ -91,6 +107,8 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                     personalRatings = personal,
                     groups = groups,
                     leaderboards = boards,
+                    pendingSubjects = pending,
+                    groupMembers = members,
                     detail = refreshedDetail,
                     notice = mutableState.value.notice
                 )
@@ -115,6 +133,13 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun saveAvatar(uri: String) {
+        viewModelScope.launch {
+            preferences.setAvatarUri(uri)
+            mutableState.value = mutableState.value.copy(avatarUri = uri, notice = "Avatar aggiornato.")
+        }
+    }
+
     fun joinGroup(inviteCode: String) = runSubmission {
         val group = groupsRepository.findByInviteCode(inviteCode)
             ?: error("Nessun gruppo trovato con questo codice.")
@@ -122,11 +147,67 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         "Sei entrato nel gruppo ${group.name}."
     }
 
-    fun createGroup(name: String) = runSubmission {
+    fun updateGroup(
+        group: FriendGroup,
+        name: String,
+        cat1Label: String,
+        cat2Label: String,
+        bonusLabel: String,
+        scaleMax: Double,
+        logoUri: String?,
+        commentsEnabled: Boolean
+    ) = runSubmission {
+        require(group.createdByDeviceId == requireDeviceId()) {
+            "Solo l'Amministratore può modificare le impostazioni del gruppo."
+        }
+        require(name.trim().isNotBlank() && cat1Label.trim().isNotBlank() && cat2Label.trim().isNotBlank()) {
+            "Nome e categorie sono obbligatori."
+        }
+        require(scaleMax in 1.0..20.0) { "La scala deve essere compresa tra 1.0 e 20.0." }
+        groupsRepository.update(
+            groupId = group.id ?: error("Identificativo gruppo mancante."),
+            name = name.trim(),
+            cat1Label = cat1Label.trim(),
+            cat2Label = cat2Label.trim(),
+            bonusLabel = bonusLabel.trim().ifBlank { "Bonus" },
+            scaleMax = scaleMax,
+            logoUri = logoUri,
+            commentsEnabled = commentsEnabled
+        )
+        "Impostazioni del gruppo salvate."
+    }
+
+    fun leaveGroup(inviteCode: String) = runSubmission {
+        require(inviteCode.isNotBlank()) { "Codice gruppo non valido." }
+        preferences.removeGroupCode(inviteCode)
+        "Gruppo rimosso dai tuoi gruppi salvati."
+    }
+
+    fun createGroup(
+        name: String,
+        cat1Label: String = "Categoria 1",
+        cat2Label: String = "Categoria 2",
+        bonusLabel: String = "Bonus",
+        scaleMax: Double = 11.0,
+        logoUri: String? = null,
+        commentsEnabled: Boolean = true
+    ) = runSubmission {
         require(name.isNotBlank()) { "Inserisci il nome del gruppo." }
         require(name.trim().length <= 80) { "Il nome del gruppo non può superare 80 caratteri." }
+        require(cat1Label.isNotBlank() && cat2Label.isNotBlank()) { "Inserisci entrambe le categorie." }
+        require(scaleMax in 1.0..20.0) { "La scala deve essere compresa tra 1.0 e 20.0." }
         val code = "RANK-${UUID.randomUUID().toString().take(6).uppercase()}"
-        val group = groupsRepository.create(name.trim(), code, requireDeviceId())
+        val group = groupsRepository.create(
+            name.trim(),
+            code,
+            requireDeviceId(),
+            cat1Label.trim(),
+            cat2Label.trim(),
+            bonusLabel.trim().ifBlank { "Bonus" },
+            scaleMax,
+            logoUri,
+            commentsEnabled
+        )
         preferences.addGroupCode(group.inviteCode)
         "Gruppo creato. Codice invito: ${group.inviteCode}"
     }
@@ -144,9 +225,17 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         anonymous: Boolean,
         note: String
     ) = runSubmission {
-        validateSubject(name, cat1Label, cat2Label, bonusLabel)
+        val effectiveCat1Label = group?.cat1Label?.takeIf { it.isNotBlank() } ?: cat1Label
+        val effectiveCat2Label = group?.cat2Label?.takeIf { it.isNotBlank() } ?: cat2Label
+        val effectiveBonusLabel = group?.bonusLabel?.takeIf { it.isNotBlank() } ?: bonusLabel
+        validateSubject(name, effectiveCat1Label, effectiveCat2Label, effectiveBonusLabel)
+        if (group != null) {
+            require(group.createdByDeviceId == requireDeviceId()) {
+                "Solo l'Amministratore del gruppo può creare nuovi soggetti."
+            }
+        }
         val subject = ratingsRepository.createSubject(
-            name.trim(), type, cat1Label.trim(), cat2Label.trim(), bonusLabel.trim(),
+            name.trim(), type, effectiveCat1Label.trim(), effectiveCat2Label.trim(), effectiveBonusLabel.trim(),
             group, requireDeviceId()
         )
         submitRating(subject, cat1, cat2, hasBonus, anonymous, note)

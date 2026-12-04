@@ -66,6 +66,12 @@ data class FriendGroup(
     @SerialName("invite_code") val inviteCode: String,
     val name: String,
     @SerialName("created_by_device_id") val createdByDeviceId: String,
+    @SerialName("cat1_label") val cat1Label: String = "Categoria 1",
+    @SerialName("cat2_label") val cat2Label: String = "Categoria 2",
+    @SerialName("bonus_label") val bonusLabel: String = "Bonus",
+    @SerialName("scale_max") val scaleMax: Double = 11.0,
+    @SerialName("logo_uri") val logoUri: String? = null,
+    @SerialName("comments_enabled") val commentsEnabled: Boolean = true,
     @SerialName("created_at") val createdAt: String? = null
 )
 
@@ -91,14 +97,32 @@ data class GroupLeaderboardEntry(
     @SerialName("total_votes") val totalVotes: Int,
     @SerialName("avg_cat1") val avgCat1: Double? = null,
     @SerialName("avg_cat2") val avgCat2: Double? = null,
-    @SerialName("avg_total_score") val avgTotalScore: Double? = null
+    @SerialName("avg_total_score") val avgTotalScore: Double? = null,
+    @SerialName("bonus_percentage") val bonusPercentage: Double? = null
 )
 
 @Serializable
 data class GroupInsert(
     @SerialName("invite_code") val inviteCode: String,
     val name: String,
-    @SerialName("created_by_device_id") val createdByDeviceId: String
+    @SerialName("created_by_device_id") val createdByDeviceId: String,
+    @SerialName("cat1_label") val cat1Label: String,
+    @SerialName("cat2_label") val cat2Label: String,
+    @SerialName("bonus_label") val bonusLabel: String,
+    @SerialName("scale_max") val scaleMax: Double,
+    @SerialName("logo_uri") val logoUri: String? = null,
+    @SerialName("comments_enabled") val commentsEnabled: Boolean = true
+)
+
+@Serializable
+data class GroupUpdate(
+    val name: String,
+    @SerialName("cat1_label") val cat1Label: String,
+    @SerialName("cat2_label") val cat2Label: String,
+    @SerialName("bonus_label") val bonusLabel: String,
+    @SerialName("scale_max") val scaleMax: Double,
+    @SerialName("logo_uri") val logoUri: String?,
+    @SerialName("comments_enabled") val commentsEnabled: Boolean
 )
 
 @Serializable
@@ -128,4 +152,11 @@ data class RatingUpsert(
 data class SubjectWithRating(
     val subject: SubjectInstance,
     val rating: Rating
+)
+
+@Serializable
+data class GroupMember(
+    val deviceId: String,
+    val nickname: String,
+    val isAdmin: Boolean = false
 )

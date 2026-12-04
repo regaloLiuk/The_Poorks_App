@@ -21,6 +21,7 @@ class UserPreferencesManager(private val context: Context) {
     companion object {
         private val KEY_DEVICE_ID = stringPreferencesKey("user_device_id")
         private val KEY_NICKNAME = stringPreferencesKey("local_nickname")
+        private val KEY_AVATAR_URI = stringPreferencesKey("local_avatar_uri")
         private val KEY_JOINED_GROUP_CODES = stringSetPreferencesKey("joined_group_codes")
     }
 
@@ -43,6 +44,14 @@ class UserPreferencesManager(private val context: Context) {
 
     suspend fun setNickname(nickname: String) {
         context.dataStore.edit { it[KEY_NICKNAME] = nickname.trim() }
+    }
+
+    val avatarUriFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[KEY_AVATAR_URI].orEmpty()
+    }
+
+    suspend fun setAvatarUri(uri: String) {
+        context.dataStore.edit { it[KEY_AVATAR_URI] = uri.trim() }
     }
 
     val joinedGroupCodesFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->

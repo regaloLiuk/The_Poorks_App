@@ -1,6 +1,6 @@
 ---
 name: rating-engine
-description: Regole matematiche, modelli di dominio e stati della UI per il motore di valutazione 0-11 e le note sociali.
+description: Regole matematiche, modelli di dominio e regole di anonimato per il motore di valutazione 0-11.
 ---
 
 # Skill: Motore di Valutazione e Logica di Dominio
@@ -31,7 +31,7 @@ Per un `SubjectInstance` all'interno di un gruppo con $N$ valutazioni:
 * **Percentuale Bonus:** `(conteggio hasBonus == true / N) * 100`.
 
 ## 3. Regole di Visibilità Autore (Anonimato)
-* Nella **Classifica Personale** (filtrata per `device_id` locale), l'utente vede sempre tutti i propri voti, inclusi quelli inviati come anonimi (contrassegnati da un badge *"Voto Anonimo"*).
-* Nel **Notes Wall** del gruppo:
-  * Se `isAnonymous == true`: mostra `"Anonimo"` come autore e nascondi il `localNickname`.
+* Nelle statistiche personali (filtrate per `device_id` locale), l'utente vede sempre tutti i propri voti, inclusi quelli inviati come anonimi (contrassegnati da un badge *"Voto Anonimo"*).
+* Nel **Social Notes Wall** del gruppo:
+  * Se `isAnonymous == true`: mostra `"Utente Anonimo"` come autore e nascondi `authorNickname`.
   * Se `isAnonymous == false`: mostra `authorNickname` (fallback `"Membro del gruppo"` se vuoto).

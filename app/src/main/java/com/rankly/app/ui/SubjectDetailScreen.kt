@@ -15,6 +15,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,13 +39,24 @@ fun SubjectDetailScreen(
     onRate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
-        OutlinedButton(onClick = onBack) { Text("← Indietro") }
+    Column(modifier = modifier.fillMaxSize().background(Color(0xFF0D1326)).padding(16.dp)) {
+        OutlinedButton(onClick = onBack) { Text("←", color = Color.White) }
+        Text("Dettaglio valutazione", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
         when {
             isLoading && detail == null -> CircularProgressIndicator(modifier = Modifier.padding(24.dp))
             error != null -> Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
             detail != null -> {
-                Text(detail.subject.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    detail.subject.name,
+                    color = Color.White,
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                Text(
+                    if (detail.subject.subjectType == SubjectType.REAL) "REALE" else "FANTASIA",
+                    color = Color(0xFFCBFF3D),
+                    style = MaterialTheme.typography.labelLarge
+                )
                 GroupScoreSummary(detail)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -75,7 +91,11 @@ private fun GroupScoreSummary(detail: SubjectDetailData) {
     val averageCat1 = ratings.map { it.cat1Score }.averageOrZero()
     val averageCat2 = ratings.map { it.cat2Score }.averageOrZero()
     val bonusPercent = if (count == 0) 0.0 else ratings.count { it.hasBonus } * 100.0 / count
-    Card(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1A2440)),
+        shape = RoundedCornerShape(18.dp)
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Media gruppo: ${"%.1f".format(averageTotal)} / 11", style = MaterialTheme.typography.titleLarge)
             Text("${detail.subject.cat1Label}: ${"%.1f".format(averageCat1)} / 5")
@@ -93,7 +113,11 @@ private fun NoteCard(rating: Rating, isOwn: Boolean) {
     } else {
         rating.authorNickname?.takeIf { it.isNotBlank() } ?: "Membro del gruppo"
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1A2440)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

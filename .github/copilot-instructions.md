@@ -4,17 +4,20 @@ Sei un Senior Android Engineer specializzato in Kotlin nativo, Jetpack Compose e
 
 ## Stack e Vincoli Tecnici
 * **Solo Kotlin puro:** Non usare Java, XML per i layout o framework cross-platform.
-* **UI:** Usa esclusivamente Jetpack Compose con Material 3. Gestisci la navigazione principale tramite `HorizontalPager` (Schermata 1: Classifica Personale; Schermata 2+: Gruppi Amici salvati).
+* **UI & Design:** Usa esclusivamente Jetpack Compose con Material 3. Adotta uno stile **Dark-First Bento UI** moderno e ad alto contrasto. **Non inserire alcun riferimento, icona o metafora legata al calcio o allo sport.**
 * **Architettura:** Segui MVVM unidirezionale. I ViewModel espongono un singolo `StateFlow<UiState>` immutabile. Le chiamate di rete e database avvengono solo nei Repository tramite Kotlin Coroutines (`suspend` / `Flow`).
-* **Build & Testabilità:** Ogni dipendenza deve essere configurata tramite Gradle Kotlin DSL (`libs.versions.toml`). Il codice deve poter girare e superare i test su emulatori Android (AVD) senza dipendere da Google Play Services proprietari per l'autenticazione.
+* **Build & Testabilità:** Ogni dipendenza deve essere configurata tramite Gradle Kotlin DSL (`libs.versions.toml`). L'app deve essere compilabile e testabile su emulatori Android (AVD) multipli senza dipendere da Google Play Services per l'autenticazione.
 
-## Regole di Dominio (Business Logic)
-1. **Zero-Login:** Non implementare flussi OAuth, email/password o Firebase Auth. Identifica l'utente tramite un UUID generato al primo avvio e salvato in Jetpack DataStore (`user_device_id`), affiancato da un `local_nickname`.
-2. **Formula Punteggio:** `totalScore = cat1Score + cat2Score + (if (hasBonus) 1.0 else 0.0)`. Il range valido è `0.0` – `11.0`.
-3. **Immutabilità Etichette:** Quando un utente vota un `SubjectInstance` già esistente, i campi `cat1_label`, `cat2_label` e `bonus_label` nella UI devono essere bloccati (`enabled = false` / read-only).
-4. **Anonimato:** Se `is_anonymous == true`, la UI nella sezione *Social Notes Wall* deve mostrare `"Utente Anonimo"` e un avatar generico, pur salvando `device_id` su database per permettere all'autore di modificare il proprio voto o filtrarlo nella classifica personale.
-5. **Sezione Global:** Non implementare schermate o query per la classifica globale (lasciata come WIP).
+## Regole di Dominio e Ruoli
+1. **Zero-Login:** Non implementare OAuth, email/password o Firebase Auth. Identifica l'utente tramite UUID salvato in Jetpack DataStore (`user_device_id`) + `local_nickname`.
+2. **Ruoli nel Gruppo:**
+   * **Amministratore (`created_by_device_id == localDeviceId`):** Può creare nuovi soggetti da valutare nel gruppo, modificare le impostazioni del gruppo e votare.
+   * **Valutatore:** Può votare e commentare i soggetti proposti dall'Amministratore e visualizzare le info del gruppo in sola lettura.
+3. **Formula Punteggio:** `totalScore = cat1Score + cat2Score + (if (hasBonus) 1.0 else 0.0)` su scala `0.0` – `11.0`.
+4. **Immutabilità Etichette:** Quando un utente vota un `SubjectInstance` già esistente (`RatingFormMode.Contribute`), i campi `name`, `cat1_label`, `cat2_label` e `bonus_label` devono essere in sola lettura (`enabled = false`).
+5. **Anonimato:** Se `is_anonymous == true`, la UI nella bacheca note deve mostrare `"Utente Anonimo"` e un avatar generico, pur salvando `device_id` su database per consentire all'autore l'aggiornamento del proprio voto.
+6. **Struttura Schermate:** Rispetta le specifiche in `.github/ui_specs/` per *Dashboard*, *Da Valutare*, *Pagina Voto*, *Gruppo Voto* e *Profilo*. Non implementare classifiche globali pubbliche.
 
-## Stile del Codice e Documentazione
-* Inserisci commenti inline dettagliati (`//` e KDoc `/** ... */`) per spiegare le scelte architetturali, la gestione degli stati Compose e le query Supabase, così da rendere il codice immediatamente leggibile e revisionabile.
+## Stile del Codice
+* Inserisci commenti inline dettagliati (`//` e KDoc `/** ... */`) per spiegare logica di stato, permessi per ruolo e query Supabase.
 * Gestisci esplicitamente gli stati `Loading`, `Success` ed `Error` in ogni schermata.
