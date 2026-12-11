@@ -1,137 +1,92 @@
 package com.rankly.app.data.remote
 
-import com.rankly.app.domain.model.FriendGroup
-import com.rankly.app.domain.model.GroupLeaderboardEntry
-import com.rankly.app.domain.model.GroupMember
 import com.rankly.app.domain.model.Rating
 import com.rankly.app.domain.model.RatingUpsert
 import com.rankly.app.domain.model.SubjectInsert
 import com.rankly.app.domain.model.SubjectInstance
-import com.rankly.app.domain.model.SubjectType
-import com.rankly.app.domain.model.SubjectWithRating
 import io.github.jan.supabase.postgrest.from
-import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
-import java.time.Instant
 
+/**
+ * Accesso PostgREST a `subject_instances` e `ratings`.
+ * Ogni query è filtrata lato database (gruppo, soggetti o dispositivo): l'app non scarica
+ * mai voti o soggetti di gruppi a cui non partecipa.
+ */
 class RatingRepository {
     private val client get() = SupabaseClientProvider.requireClient()
 
-    suspend fun personalRatings(deviceId: String): List<SubjectWithRating> {
-        val ratings = client.from("ratings").select(Columns.ALL) {
-            filter { eq("device_id", deviceId) }
-        }.decodeList<Rating>()
-        if (ratings.isEmpty()) return emptyList()
-
-        val subjects = client.from("subject_instances").select(Columns.ALL)
-            .decodeList<SubjectInstance>()
-            .associateBy { it.id }
-        return ratings.mapNotNull { rating ->
-            subjects[rating.subjectInstanceId]?.let { SubjectWithRating(it, rating) }
-        }.sortedByDescending { it.rating.totalScore }
-    }
-
-    suspend fun groupLeaderboard(groupId: String): List<GroupLeaderboardEntry> =
-        client.from("group_leaderboard_view").select(Columns.ALL) {
-            filter { eq("group_id", groupId) }
-        }.decodeList<GroupLeaderboardEntry>()
-            .sortedByDescending { it.avgTotalScore ?: 0.0 }
-
-    suspend fun subjectsForGroup(groupId: String): List<SubjectInstance> =
-        client.from("subject_instances").select(Columns.ALL) {
-            filter { eq("group_id", groupId) }
-        }.decodeList()
-
-    /**
-     * Recupera i membri effettivi di un gruppo tramite l'amministratore e i dispositivi
-     * che hanno espresso almeno un voto sui soggetti del gruppo.
-     */
-    suspend fun groupMembers(group: FriendGroup): List<GroupMember> {
-        val subjects = subjectsForGroup(group.id ?: return listOf(
-            GroupMember(group.createdByDeviceId, "Amministratore", true)
-        ))
-        val subjectIds = subjects.mapNotNull { it.id }.toSet()
-        val ratings = if (subjectIds.isEmpty()) {
-            emptyList()
-        } else {
-            client.from("ratings").select(Columns.ALL).decodeList<Rating>()
-                .filter { it.subjectInstanceId in subjectIds }
-        }
-        val memberMap = linkedMapOf<String, GroupMember>()
-        memberMap[group.createdByDeviceId] = GroupMember(
-            deviceId = group.createdByDeviceId,
-            nickname = "Amministratore",
-            isAdmin = true
-        )
-        ratings.forEach { rating ->
-            if (rating.isAnonymous) {
-                memberMap.putIfAbsent(
-                    rating.deviceId,
-                    GroupMember(rating.deviceId, "Utente Anonimo")
-                )
-            } else {
-                val nickname = rating.authorNickname?.takeIf { it.isNotBlank() } ?: "Valutatore"
-                memberMap[rating.deviceId] = GroupMember(rating.deviceId, nickname)
+    /** Soggetti dei gruppi indicati, dal più vecchio al più recente. */
+    suspend fun subjectsForGroups(groupIds: Collection<String>): List<SubjectInstance> {
+        if (groupIds.isEmpty()) return emptyList()
+        return client.from(SUBJECTS)
+            .select {
+                filter { isIn("group_id", groupIds.toList()) }
+                order("created_at", Order.ASCENDING)
             }
-        }
-        return memberMap.values.sortedWith(
-            compareByDescending<GroupMember> { it.isAdmin }.thenBy { it.nickname }
-        )
+            .decodeList()
     }
 
-    suspend fun ratingsForSubject(subjectId: String): List<Rating> =
-        client.from("ratings").select(Columns.ALL) {
-            filter { eq("subject_instance_id", subjectId) }
-            order("updated_at", Order.DESCENDING)
-        }.decodeList()
+    suspend fun subjectsByIds(ids: Collection<String>): List<SubjectInstance> =
+        ids.distinct().chunked(MAX_IDS_PER_QUERY).flatMap { chunk ->
+            client.from(SUBJECTS)
+                .select { filter { isIn("id", chunk) } }
+                .decodeList<SubjectInstance>()
+        }
 
-    suspend fun createSubject(
-        name: String,
-        type: SubjectType,
-        cat1Label: String,
-        cat2Label: String,
-        bonusLabel: String,
-        group: FriendGroup?,
-        deviceId: String
-    ): SubjectInstance =
-        client.from("subject_instances")
-            .insert(
-                SubjectInsert(
-                    groupId = group?.id,
-                    name = name,
-                    subjectType = type,
-                    cat1Label = cat1Label,
-                    cat2Label = cat2Label,
-                    bonusLabel = bonusLabel,
-                    createdByDeviceId = deviceId
-                )
-            ) { select() }
+    /** Voti dei soggetti indicati (suddivisi in blocchi per non superare la lunghezza dell'URL). */
+    suspend fun ratingsForSubjects(subjectIds: Collection<String>): List<Rating> =
+        subjectIds.distinct().chunked(MAX_IDS_PER_QUERY).flatMap { chunk ->
+            client.from(RATINGS)
+                .select { filter { isIn("subject_instance_id", chunk) } }
+                .decodeList<Rating>()
+        }
+
+    /** Tutti i voti espressi da questo dispositivo (statistiche personali, inclusi gli anonimi). */
+    suspend fun ratingsByDevice(deviceId: String): List<Rating> =
+        client.from(RATINGS)
+            .select {
+                filter { eq("device_id", deviceId) }
+                order("updated_at", Order.DESCENDING)
+            }
+            .decodeList()
+
+    /** True se almeno un soggetto del gruppo ha ricevuto un voto (struttura di voto bloccata). */
+    suspend fun groupHasRatings(groupId: String): Boolean {
+        val subjectIds = subjectsForGroups(listOf(groupId)).mapNotNull { it.id }
+        if (subjectIds.isEmpty()) return false
+        return subjectIds.chunked(MAX_IDS_PER_QUERY).any { chunk ->
+            client.from(RATINGS)
+                .select {
+                    filter { isIn("subject_instance_id", chunk) }
+                    limit(1)
+                }
+                .decodeList<Rating>()
+                .isNotEmpty()
+        }
+    }
+
+    suspend fun createSubject(insert: SubjectInsert): SubjectInstance =
+        client.from(SUBJECTS)
+            .insert(insert) { select() }
             .decodeSingle()
 
-    suspend fun upsertRating(
-        subjectId: String,
-        deviceId: String,
-        nickname: String,
-        anonymous: Boolean,
-        cat1Score: Double,
-        cat2Score: Double,
-        hasBonus: Boolean,
-        note: String
-    ) {
-        client.from("ratings").upsert(
-            RatingUpsert(
-                subjectInstanceId = subjectId,
-                deviceId = deviceId,
-                authorNickname = nickname,
-                isAnonymous = anonymous,
-                cat1Score = cat1Score.coerceIn(0.0, 5.0),
-                cat2Score = cat2Score.coerceIn(0.0, 5.0),
-                hasBonus = hasBonus,
-                note = note.trim().take(280).ifBlank { null },
-                updatedAt = Instant.now().toString()
-            )
-        ) {
+    /** Elimina un soggetto: i voti collegati vengono rimossi dal vincolo ON DELETE CASCADE. */
+    suspend fun deleteSubject(subjectId: String) {
+        client.from(SUBJECTS).delete {
+            filter { eq("id", subjectId) }
+        }
+    }
+
+    /** Inserisce o aggiorna il voto del dispositivo (vincolo `subject_instance_id, device_id`). */
+    suspend fun upsertRating(rating: RatingUpsert) {
+        client.from(RATINGS).upsert(rating) {
             onConflict = "subject_instance_id,device_id"
         }
+    }
+
+    private companion object {
+        const val SUBJECTS = "subject_instances"
+        const val RATINGS = "ratings"
+        const val MAX_IDS_PER_QUERY = 100
     }
 }

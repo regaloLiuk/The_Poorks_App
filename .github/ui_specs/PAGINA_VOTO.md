@@ -3,8 +3,8 @@
 Schermata centrale per assegnare i punteggi a un soggetto, consultarne il breakdown e leggere le note del gruppo.
 
 ## Permessi per Ruolo
-* **Amministratore (`RatingFormMode.Create`):** Quando crea un nuovo soggetto, definisce Nome, Tipologia (`REALE` / `FANTASIA`), `cat1_label`, `cat2_label`, `bonus_label` e assegna il primo voto.
-* **Valutatore e Amministratore (`RatingFormMode.Contribute`):** Su un soggetto già esistente, Nome ed etichette sono bloccati in sola lettura (`enabled = false` con icona lucchetto). L'utente può modificare solo i propri voti e la propria nota.
+* **Amministratore (`RatingFormMode.Create`):** Quando crea un nuovo soggetto, definisce Nome, contesto facoltativo e Tipologia (`REALE` / `FANTASIA`) e assegna il primo voto. Categorie e bonus sono quelli configurati nel gruppo.
+* **Valutatore e Amministratore (`RatingFormMode.Contribute`):** Su un soggetto già esistente, nome, tipologia, categorie e bonus sono bloccati in sola lettura (`enabled = false` con icona lucchetto). L'utente può modificare solo i propri voti e la propria nota.
 
 ## Struttura e Layout
 * **Header:**
@@ -15,11 +15,10 @@ Schermata centrale per assegnare i punteggi a un soggetto, consultarne il breakd
 * **Card Soggetto:**
   * Immagine del soggetto e badge tipologia (`FANTASIA` / `REALE`).
   * Nome in evidenza e gruppo di appartenenza.
-* **Sezione Punteggi (`0.0` – `11.0`):**
-  * **Categoria 1:** Nome categoria + slider interattivo (`0.0` – `5.0`, step `0.5`) con indicatori visivi (cuori/stelle) e valore numerico a destra.
-  * **Categoria 2:** Nome categoria + slider interattivo (`0.0` – `5.0`, step `0.5`) con indicatori visivi e valore numerico a destra.
-  * **Punto Bonus (`+1`):** Switch/Toggle con l'etichetta personalizzata (es. `Punto Bonus: "Iconico" (+1)`).
-  * **Totale Calcolato Live:** Pillola in grande evidenza che mostra la somma aggiornata in tempo reale (es. `TOTALE: 10.5 / 11.0`).
+* **Sezione Punteggi:**
+  * **Categorie (1–5, definite dal gruppo):** per ognuna nome + slider interattivo (`0` – `scala del gruppo`, passo `0,5` o `1`) con valore numerico a destra. Il **Voto** è la media delle categorie.
+  * **Bonus (0–3, definiti dal gruppo):** un interruttore per bonus con nome e valore (es. `✨ Iconico (+1)`); i bonus non entrano nella media ma si sommano al Voto.
+  * **Totale Calcolato Live:** Pillola in grande evidenza che mostra la somma aggiornata in tempo reale (es. `TOTALE: 9,5 / 11` con `Voto 8,5 / 10` e `Bonus +1`).
 * **Note e Privacy:**
   * Campo testo multi-riga per la nota della valutazione (max 280 caratteri).
   * Switch **`Voto Anonimo`** (se attivo, il nome dell'autore viene oscurato come `"Utente Anonimo"` nel feed del gruppo).

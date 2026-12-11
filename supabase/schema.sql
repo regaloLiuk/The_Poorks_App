@@ -1,74 +1,217 @@
--- Migrazione additive per database già inizializzati
-ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS cat1_label VARCHAR(50) NOT NULL DEFAULT 'Categoria 1';
-ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS cat2_label VARCHAR(50) NOT NULL DEFAULT 'Categoria 2';
-ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS bonus_label VARCHAR(50) NOT NULL DEFAULT 'Bonus';
-ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS scale_max NUMERIC(3,1) NOT NULL DEFAULT 11.0;
-ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS logo_uri TEXT;
-ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS comments_enabled BOOLEAN NOT NULL DEFAULT true;
+-- =====================================================================
+--  The Poorks App — Schema Supabase / PostgreSQL (v2)
+--
+--  Script IDEMPOTENTE: può essere rieseguito senza errori sia su un
+--  progetto nuovo sia su un database creato con la v1 (due categorie
+--  fisse 0–5 + bonus +1). Nel secondo caso i dati vengono migrati
+--  automaticamente preservando i punteggi totali già espressi.
+--
+--  Motore di voto v2 (vedi .github/skills/rating-engine/SKILL.md):
+--    Voto   = media delle categorie (scala 0 .. score_max, passo score_step)
+--    Totale = Voto + somma dei bonus assegnati (i bonus NON entrano nella media)
+--  Classifiche e medie di gruppo sono calcolate dall'app (ScoreEngine)
+--  a partire dai singoli voti: per questo non serve più una vista aggregata.
+-- =====================================================================
 
--- 1. Tabella Gruppi di Amici
-CREATE TABLE public.groups (
+-- ---------------------------------------------------------------------
+-- 0. La vista aggregata v1 dipende da colonne rimosse più sotto.
+-- ---------------------------------------------------------------------
+DROP VIEW IF EXISTS public.group_leaderboard_view;
+
+-- ---------------------------------------------------------------------
+-- 1. Gruppi (created_by_device_id identifica l'Amministratore)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.groups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    invite_code VARCHAR(12) UNIQUE NOT NULL, -- Es. "RANK-99B"
+    invite_code VARCHAR(12) UNIQUE NOT NULL, -- Es. "POORK-7KQ2MX"
     name VARCHAR(80) NOT NULL,
     created_by_device_id VARCHAR(64) NOT NULL,
-    cat1_label VARCHAR(50) NOT NULL DEFAULT 'Categoria 1',
-    cat2_label VARCHAR(50) NOT NULL DEFAULT 'Categoria 2',
-    bonus_label VARCHAR(50) NOT NULL DEFAULT 'Bonus',
-    scale_max NUMERIC(3,1) NOT NULL DEFAULT 11.0,
-    logo_uri TEXT,
-    comments_enabled BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 2. Istanze dei Soggetti (Legate a un gruppo o esclusivamente personali se group_id IS NULL)
-CREATE TABLE public.subject_instances (
+-- Configurazione del voto scelta dall'Amministratore alla creazione.
+--   categories: array JSON di 1..5 nomi, es. ["Recitazione", "Carisma"]
+--   bonuses:    array JSON di 0..3 bonus, es. [{"name": "Iconico", "value": 1}]
+--   score_max:  valore massimo di ogni categoria (1..100), il minimo è sempre 0
+--   score_step: passo degli slider (0.5 oppure 1)
+--   logo_uri:   miniatura JPEG in formato data URI, visibile a tutti i membri
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS categories JSONB NOT NULL DEFAULT '["Categoria 1", "Categoria 2"]'::jsonb;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS bonuses JSONB NOT NULL DEFAULT '[{"name": "Bonus", "value": 1}]'::jsonb;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS score_max NUMERIC(4,1) NOT NULL DEFAULT 10;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS score_step NUMERIC(2,1) NOT NULL DEFAULT 0.5;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS logo_uri TEXT;
+ALTER TABLE public.groups ADD COLUMN IF NOT EXISTS comments_enabled BOOLEAN NOT NULL DEFAULT true;
+
+-- Migrazione v1 → v2: due categorie 0–5 sommate equivalgono a due categorie
+-- 0–10 (passo 1) mediate, quindi i totali (max 10 + bonus 1 = 11) restano identici.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'groups' AND column_name = 'cat1_label'
+    ) THEN
+        UPDATE public.groups
+        SET categories = jsonb_build_array(cat1_label, cat2_label),
+            bonuses = jsonb_build_array(
+                jsonb_build_object('name', COALESCE(NULLIF(bonus_label, ''), 'Bonus'), 'value', 1)
+            ),
+            score_max = 10,
+            score_step = 1;
+        ALTER TABLE public.groups DROP COLUMN cat1_label;
+        ALTER TABLE public.groups DROP COLUMN IF EXISTS cat2_label;
+        ALTER TABLE public.groups DROP COLUMN IF EXISTS bonus_label;
+    END IF;
+    -- In v1 "scale_max" indicava il totale massimo: in v2 è sostituita da score_max.
+    ALTER TABLE public.groups DROP COLUMN IF EXISTS scale_max;
+END $$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'groups_scoring_chk') THEN
+        ALTER TABLE public.groups ADD CONSTRAINT groups_scoring_chk CHECK (
+            score_max BETWEEN 1 AND 100
+            AND score_step IN (0.5, 1.0)
+            AND CASE WHEN jsonb_typeof(categories) = 'array'
+                     THEN jsonb_array_length(categories) BETWEEN 1 AND 5
+                     ELSE false END
+            AND CASE WHEN jsonb_typeof(bonuses) = 'array'
+                     THEN jsonb_array_length(bonuses) <= 3
+                     ELSE false END
+        );
+    END IF;
+END $$;
+
+-- ---------------------------------------------------------------------
+-- 2. Soggetti proposti dall'Amministratore (le etichette vivono nel gruppo)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.subject_instances (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     group_id UUID REFERENCES public.groups(id) ON DELETE CASCADE,
     name VARCHAR(120) NOT NULL,
     subject_type VARCHAR(20) NOT NULL CHECK (subject_type IN ('REAL', 'FICTIONAL')),
-    cat1_label VARCHAR(50) NOT NULL,
-    cat2_label VARCHAR(50) NOT NULL,
-    bonus_label VARCHAR(50) NOT NULL DEFAULT 'Bonus',
     created_by_device_id VARCHAR(64) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 3. Singole Valutazioni e Note
-CREATE TABLE public.ratings (
+-- Contesto facoltativo mostrato sotto al nome (es. "Breaking Bad").
+ALTER TABLE public.subject_instances ADD COLUMN IF NOT EXISTS subtitle VARCHAR(80);
+
+-- v1 copiava le etichette su ogni soggetto: in v2 sono definite solo nel gruppo.
+ALTER TABLE public.subject_instances DROP COLUMN IF EXISTS cat1_label;
+ALTER TABLE public.subject_instances DROP COLUMN IF EXISTS cat2_label;
+ALTER TABLE public.subject_instances DROP COLUMN IF EXISTS bonus_label;
+
+-- ---------------------------------------------------------------------
+-- 3. Voti e note (un voto per dispositivo e soggetto, aggiornabile via upsert)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.ratings (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     subject_instance_id UUID NOT NULL REFERENCES public.subject_instances(id) ON DELETE CASCADE,
     device_id VARCHAR(64) NOT NULL,
-    author_nickname VARCHAR(50),
+    author_nickname VARCHAR(50), -- sempre NULL per i voti anonimi
     is_anonymous BOOLEAN NOT NULL DEFAULT false,
-    cat1_score NUMERIC(2,1) NOT NULL CHECK (cat1_score >= 0.0 AND cat1_score <= 5.0),
-    cat2_score NUMERIC(2,1) NOT NULL CHECK (cat2_score >= 0.0 AND cat2_score <= 5.0),
-    has_bonus BOOLEAN NOT NULL DEFAULT false,
     note VARCHAR(280),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT unique_vote_per_device UNIQUE (subject_instance_id, device_id)
 );
 
-CREATE INDEX idx_subject_instances_group_id ON public.subject_instances(group_id);
-CREATE INDEX idx_ratings_subject_instance_id ON public.ratings(subject_instance_id);
-CREATE INDEX idx_ratings_device_id ON public.ratings(device_id);
+--   scores:          array JSON allineato alle categorie del gruppo, es. [8, 9.5]
+--   awarded_bonuses: indici dei bonus assegnati, es. [0]
+ALTER TABLE public.ratings ADD COLUMN IF NOT EXISTS scores JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.ratings ADD COLUMN IF NOT EXISTS awarded_bonuses JSONB NOT NULL DEFAULT '[]'::jsonb;
 
--- 4. Vista per Classifiche di Gruppo Aggregate
-CREATE OR REPLACE VIEW public.group_leaderboard_view AS
-SELECT
-    si.id AS subject_instance_id,
-    si.group_id,
-    si.name,
-    si.subject_type,
-    si.cat1_label,
-    si.cat2_label,
-    si.bonus_label,
-    COUNT(r.id) AS total_votes,
-    ROUND(AVG(r.cat1_score), 2) AS avg_cat1,
-    ROUND(AVG(r.cat2_score), 2) AS avg_cat2,
-    ROUND(AVG(r.cat1_score + r.cat2_score + CASE WHEN r.has_bonus THEN 1.0 ELSE 0.0 END), 2) AS avg_total_score,
-    ROUND(COUNT(r.id) FILTER (WHERE r.has_bonus) * 100.0 / NULLIF(COUNT(r.id), 0), 0) AS bonus_percentage
-FROM public.subject_instances si
-LEFT JOIN public.ratings r ON r.subject_instance_id = si.id
+-- Migrazione v1 → v2: punteggi 0–5 raddoppiati sulla scala 0–10, bonus → indice 0.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'ratings' AND column_name = 'cat1_score'
+    ) THEN
+        UPDATE public.ratings
+        SET scores = jsonb_build_array(cat1_score * 2, cat2_score * 2),
+            awarded_bonuses = CASE WHEN has_bonus THEN '[0]'::jsonb ELSE '[]'::jsonb END;
+        ALTER TABLE public.ratings DROP COLUMN cat1_score;
+        ALTER TABLE public.ratings DROP COLUMN IF EXISTS cat2_score;
+        ALTER TABLE public.ratings DROP COLUMN IF EXISTS has_bonus;
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ratings_payload_chk') THEN
+        ALTER TABLE public.ratings ADD CONSTRAINT ratings_payload_chk CHECK (
+            jsonb_typeof(scores) = 'array' AND jsonb_typeof(awarded_bonuses) = 'array'
+        );
+    END IF;
+END $$;
+
+-- Anonimato: un voto anonimo conserva solo device_id (per l'upsert), mai il nickname.
+UPDATE public.ratings SET author_nickname = NULL WHERE is_anonymous AND author_nickname IS NOT NULL;
+
+-- ---------------------------------------------------------------------
+-- 4. Membri dei gruppi (barra partecipanti, avatar condivisi, anonimato)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.group_members (
+    group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+    device_id VARCHAR(64) NOT NULL,
+    nickname VARCHAR(50),        -- NULL se il membro partecipa in forma anonima
+    avatar_data TEXT,            -- miniatura JPEG in data URI, NULL se anonimo
+    is_anonymous BOOLEAN NOT NULL DEFAULT false,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (group_id, device_id)
+);
+
+-- Popola i membri a partire dai voti già espressi e dagli amministratori.
+INSERT INTO public.group_members (group_id, device_id, nickname, is_anonymous)
+SELECT DISTINCT ON (si.group_id, r.device_id)
+       si.group_id,
+       r.device_id,
+       CASE WHEN r.is_anonymous THEN NULL ELSE r.author_nickname END,
+       r.is_anonymous
+FROM public.ratings r
+JOIN public.subject_instances si ON si.id = r.subject_instance_id
 WHERE si.group_id IS NOT NULL
-GROUP BY si.id;
+ORDER BY si.group_id, r.device_id, r.updated_at DESC
+ON CONFLICT (group_id, device_id) DO NOTHING;
+
+INSERT INTO public.group_members (group_id, device_id)
+SELECT g.id, g.created_by_device_id FROM public.groups g
+ON CONFLICT (group_id, device_id) DO NOTHING;
+
+-- ---------------------------------------------------------------------
+-- 5. Indici
+-- ---------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_subject_instances_group_id ON public.subject_instances(group_id);
+CREATE INDEX IF NOT EXISTS idx_ratings_subject_instance_id ON public.ratings(subject_instance_id);
+CREATE INDEX IF NOT EXISTS idx_ratings_device_id ON public.ratings(device_id);
+CREATE INDEX IF NOT EXISTS idx_group_members_device_id ON public.group_members(device_id);
+
+-- ---------------------------------------------------------------------
+-- 6. Realtime: pubblica le modifiche delle tabelle usate dall'app.
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE
+    target_table TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime' AND NOT puballtables) THEN
+        FOREACH target_table IN ARRAY ARRAY['groups', 'subject_instances', 'ratings', 'group_members'] LOOP
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_publication_tables
+                WHERE pubname = 'supabase_realtime'
+                  AND schemaname = 'public'
+                  AND tablename = target_table
+            ) THEN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', target_table);
+            END IF;
+        END LOOP;
+    END IF;
+END $$;
+
+-- Aggiorna la cache dello schema di PostgREST dopo le modifiche DDL.
+NOTIFY pgrst, 'reload schema';
+
+-- ---------------------------------------------------------------------
+-- Nota sicurezza: l'architettura zero-login usa la chiave anon. Prima di
+-- un rilascio pubblico definire policy RLS adeguate all'installazione.
+-- ---------------------------------------------------------------------

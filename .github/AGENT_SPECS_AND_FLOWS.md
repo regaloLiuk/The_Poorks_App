@@ -1,6 +1,6 @@
-# Specifiche di Architettura, Ruoli e Flussi Utente — Rankly
+# Specifiche di Architettura, Ruoli e Flussi Utente — The Poorks App (Rankly)
 
-Questo documento rappresenta la fonte di verità per tutti gli agenti AI e gli sviluppatori che lavorano su **Rankly**. Definisce il modello dei ruoli, le 5 schermate dell'applicazione, le regole di business e i percorsi di navigazione dell'utente.
+Questo documento rappresenta la fonte di verità per tutti gli agenti AI e gli sviluppatori che lavorano su **The Poorks App** (nome in codice *Rankly*). Definisce il modello dei ruoli, le 5 schermate dell'applicazione, le regole di business e i percorsi di navigazione dell'utente.
 
 ---
 
@@ -14,8 +14,8 @@ Il ruolo non è globale sull'app, ma **relativo al singolo gruppo**:
 1. **Amministratore Gruppo (`ADMIN`):**
    * È l'utente che ha creato il gruppo (`groups.created_by_device_id == localDeviceId`).
    * **Permessi esclusivi:**
-     * Creare e proporre nuovi soggetti (`SubjectInstance`) all'interno del gruppo, definendo Nome, Tipologia (`REAL` / `FICTIONAL`), `cat1_label`, `cat2_label` e `bonus_label`.
-     * Modificare nome del gruppo, impostazioni ed eventuali membri nella schermata *Gruppo Voto*.
+     * Creare e proporre nuovi soggetti (`SubjectInstance`) all'interno del gruppo, definendo Nome, contesto facoltativo e Tipologia (`REAL` / `FICTIONAL`). Categorie e bonus sono quelli configurati per il gruppo.
+     * Modificare nome, logo, categorie, scala, bonus e commenti del gruppo nella schermata *Gestisci gruppo* (dopo il primo voto solo i nomi di categorie e bonus).
      * Eliminare soggetti o moderare contenuti del gruppo.
    * **Permessi condivisi:** Può votare tutti i soggetti proposti e pubblicare note (anche anonime).
 
@@ -47,8 +47,8 @@ Il ruolo non è globale sull'app, ma **relativo al singolo gruppo**:
 ### Flusso A: Primo Avvio e Ingresso in un Gruppo
 1. L'app si apre e verifica la presenza di `user_device_id` in Jetpack DataStore (lo genera se assente).
 2. Se l'utente non appartiene ad alcun gruppo, viene mostrata una pagina iniziale dedicata per inserire il **Nickname Locale** e scegliere se **Creare un nuovo gruppo** (diventando `ADMIN`) oppure **Unirsi con Codice Invito** (diventando `EVALUATOR`).
-3. La creazione consente di impostare nome, icona, scala di voto, bonus e commenti.
-3. Una volta configurato il gruppo, l'utente atterra direttamente sulla **Dashboard**.
+3. La creazione consente di impostare nome, logo, numero e nomi delle categorie (1–5), scala di voto (0..max, passo 0,5 o 1), bonus (0–3 con nome e valore) e commenti.
+4. Una volta configurato il gruppo, l'utente atterra direttamente sulla **Dashboard**.
 
 ### Flusso B: Navigazione Principale (Bottom Navigation Bar)
 La Bottom Bar mantiene sempre accessibili le destinazioni principali:
@@ -61,13 +61,13 @@ La Bottom Bar mantiene sempre accessibili le destinazioni principali:
 * **Tab 5 — Profilo:** Apre la schermata personale per aggiornare il `local_nickname` e consultare il proprio `device_id`.
 
 ### Flusso C: Valutazione e Consultazione Note (`Pagina Voto`)
-1. **Modalità `Create` (Solo Admin):** L'Amministratore inserisce Nome, Tipologia (`REALE` / `FANTASIA`), etichette `Categoria 1`, `Categoria 2`, `Bonus` e il proprio voto iniziale. Al salvataggio, il soggetto diventa visibile in tempo reale a tutti i membri del gruppo nella sezione *Da Valutare*.
-2. **Modalità `Contribute` (Admin e Valutatori):** L'utente apre un soggetto esistente. Nome ed etichette sono bloccati (`read-only` con icona lucchetto). L'utente imposta i due slider (`0.0–5.0`, step `0.5`), attiva/disattiva il punto bonus (`+1`), scrive una nota opzionale (max 280 caratteri), sceglie se attivare `Voto Anonimo` e salva.
+1. **Modalità `Create` (Solo Admin):** L'Amministratore inserisce Nome, contesto facoltativo e Tipologia (`REALE` / `FANTASIA`) e assegna il proprio voto iniziale sulle categorie del gruppo. Al salvataggio, il soggetto diventa visibile in tempo reale a tutti i membri del gruppo nella sezione *Da Valutare*.
+2. **Modalità `Contribute` (Admin e Valutatori):** L'utente apre un soggetto esistente. Nome, tipologia, categorie e bonus sono bloccati (`read-only` con icona lucchetto). L'utente imposta uno slider per ogni categoria (`0..scoreMax` con il passo del gruppo), attiva/disattiva i bonus, scrive una nota opzionale (max 280 caratteri), sceglie se attivare `Voto Anonimo` e salva. Il totale live è `media delle categorie + bonus assegnati`.
 3. **Aggiornamento Live:** Il salvataggio esegue un `UPSERT` su Supabase; tramite Realtime, la media nella **Dashboard** e il **Social Notes Wall** si aggiornano istantaneamente per tutti i dispositivi connessi.
 
 ---
 
 ## 4. Vincoli di Design e Direttive UI
-* **Identità Visiva:** Tema scuro moderno (*Dark-First Bento UI*, sfondo `#0F1115`) con card arrotondate (`16.dp`), accenti verde lime / viola neon e badge oro/argento/bronzo per le prime 3 posizioni in classifica.
+* **Identità Visiva:** Tema scuro moderno (*Dark-First Bento UI*) con la palette del logo di **The Poorks App**: fondo navy `#071949`, accento primario rosa `#FF5F7A`, raggi oro `#FFC21A` / arancio `#FF7A1A`, card arrotondate (18–24 dp) e badge oro/argento/bronzo per le prime 3 posizioni.
 * **Zero Riferimenti Sportivi:** Nessuna icona, metafora o terminologia legata al calcio o allo sport (usare stelle `⭐`, cuori, badge podio, icone cinema/persone).
 * **Classifica Globale:** Esclusa dal perimetro attuale (mantenuta come sviluppo futuro per evitare complessità di moderazione sugli store).

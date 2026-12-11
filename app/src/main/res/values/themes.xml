@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fondo navy del logo: evita il flash bianco all'avvio e colora la splash di sistema. -->
+    <color name="poorks_navy">#071949</color>
+
+    <style name="Theme.Poorks" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/poorks_navy</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

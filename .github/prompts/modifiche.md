@@ -1,4 +1,4 @@
-> Stato implementazione: onboarding creazione/ingresso, dashboard con ricerca e filtri, selettore gruppi, badge pendenti, dettaglio/valutazione aggiornati. Il gruppo ora contiene categorie, scala, bonus, logo e commenti; l'avatar può essere caricato dal dispositivo.
+> Stato implementazione: onboarding creazione/ingresso, dashboard con ricerca e filtri, selettore gruppi, badge pendenti, dettaglio/valutazione aggiornati. Il gruppo contiene ora numero e nomi delle categorie (1–5), scala configurabile, bonus multipli fuori media (nome e valore), logo condiviso e commenti; l'avatar può essere caricato dal dispositivo ed è visibile agli altri membri. Restyling "The Poorks App" con la palette del logo.
 
 ## Aggiornamento Dashboard
 - Rimosse la scritta applicativa RANKLY e il pulsante rapido duplicato `+` dall'intestazione del gruppo.

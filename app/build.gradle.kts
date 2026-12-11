@@ -66,6 +66,8 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
+    // Icone Material di base (Home, Star, Add, Person, …): versione gestita dal Compose BOM.
+    implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.datastore.preferences)
 
     // Supabase & Ktor engine per Android
@@ -76,4 +78,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     debugImplementation(libs.androidx.ui.tooling)
+
+    testImplementation(libs.junit)
 }

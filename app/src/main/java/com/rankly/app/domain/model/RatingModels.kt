@@ -13,27 +13,95 @@ enum class SubjectType {
 }
 
 /**
- * Rappresenta un'istanza di soggetto valutabile.
- * Se [groupId] è null, il soggetto appartiene esclusivamente alla classifica personale.
- * Se [groupId] è valorizzato, le etichette [cat1Label], [cat2Label] e [bonusLabel]
- * sono fissate dal creatore e rimangono immutabili per tutti i votanti del gruppo.
+ * Bonus configurato dall'Amministratore del gruppo (es. "Iconico" +1).
+ *
+ * Il valore viene sommato DOPO la media delle categorie e non partecipa mai alla media.
+ * [value] non ha un valore di default così da essere sempre serializzato nel JSON del gruppo.
+ */
+@Serializable
+data class BonusDefinition(
+    val name: String,
+    val value: Double
+)
+
+/**
+ * Configurazione del motore di voto di un gruppo (vedi skill `rating-engine`).
+ *
+ * @property categories nomi delle categorie votate (1..5), ognuna su scala 0..[scoreMax].
+ * @property bonuses bonus assegnabili (0..3), sommati dopo la media delle categorie.
+ * @property scoreMax valore massimo di ogni categoria.
+ * @property scoreStep passo degli slider (0.5 oppure 1).
+ */
+data class ScoringConfig(
+    val categories: List<String>,
+    val bonuses: List<BonusDefinition>,
+    val scoreMax: Double,
+    val scoreStep: Double
+) {
+    /** Somma di tutti i bonus: è il massimo che si può aggiungere al voto medio. */
+    val maxBonusPoints: Double
+        get() = bonuses.sumOf { it.value.coerceAtLeast(0.0) }
+
+    /** Totale massimo raggiungibile: voto pieno + tutti i bonus. */
+    val maxTotal: Double
+        get() = scoreMax + maxBonusPoints
+}
+
+/**
+ * Gruppo condiviso tra amici accessibile tramite [inviteCode].
+ * L'Amministratore è il dispositivo [createdByDeviceId]; categorie, scala e bonus
+ * sono definiti a livello di gruppo e valgono per tutti i soggetti del gruppo.
+ */
+@Serializable
+data class FriendGroup(
+    val id: String? = null,
+    @SerialName("invite_code") val inviteCode: String,
+    val name: String,
+    @SerialName("created_by_device_id") val createdByDeviceId: String,
+    val categories: List<String> = DEFAULT_CATEGORIES,
+    val bonuses: List<BonusDefinition> = DEFAULT_BONUSES,
+    @SerialName("score_max") val scoreMax: Double = DEFAULT_SCORE_MAX,
+    @SerialName("score_step") val scoreStep: Double = DEFAULT_SCORE_STEP,
+    @SerialName("logo_uri") val logoUri: String? = null,
+    @SerialName("comments_enabled") val commentsEnabled: Boolean = true,
+    @SerialName("created_at") val createdAt: String? = null
+) {
+    val scoring: ScoringConfig
+        get() = ScoringConfig(categories, bonuses, scoreMax, scoreStep)
+
+    /** Il ruolo è relativo al gruppo: è Amministratore solo il dispositivo che lo ha creato. */
+    fun isAdmin(deviceId: String): Boolean = deviceId.isNotBlank() && createdByDeviceId == deviceId
+
+    companion object {
+        val DEFAULT_CATEGORIES = listOf("Categoria 1", "Categoria 2")
+        val DEFAULT_BONUSES = listOf(BonusDefinition(name = "Bonus", value = 1.0))
+        const val DEFAULT_SCORE_MAX = 10.0
+        const val DEFAULT_SCORE_STEP = 0.5
+    }
+}
+
+/**
+ * Soggetto proposto dall'Amministratore all'interno di un gruppo.
+ * Le etichette di voto non sono copiate sul soggetto: derivano sempre dal gruppo.
  */
 @Serializable
 data class SubjectInstance(
     val id: String? = null,
     @SerialName("group_id") val groupId: String? = null,
     val name: String,
+    val subtitle: String? = null,
     @SerialName("subject_type") val subjectType: SubjectType,
-    @SerialName("cat1_label") val cat1Label: String,
-    @SerialName("cat2_label") val cat2Label: String,
-    @SerialName("bonus_label") val bonusLabel: String = "Bonus",
-    @SerialName("created_by_device_id") val createdByDeviceId: String,
+    @SerialName("created_by_device_id") val createdByDeviceId: String = "",
     @SerialName("created_at") val createdAt: String? = null
 )
 
 /**
  * Singola valutazione espressa da un dispositivo su un [SubjectInstance].
- * Il punteggio totale è calcolato come: cat1Score + cat2Score + (if (hasBonus) 1.0 else 0.0).
+ *
+ * [scores] è allineato per indice alle categorie del gruppo; [awardedBonuses] contiene
+ * gli indici dei bonus assegnati. Il totale si calcola con `ScoreEngine.totalScore`.
+ * Se [isAnonymous] è true, [authorNickname] è sempre null: resta solo [deviceId]
+ * per consentire all'autore di aggiornare il proprio voto.
  */
 @Serializable
 data class Rating(
@@ -42,63 +110,102 @@ data class Rating(
     @SerialName("device_id") val deviceId: String,
     @SerialName("author_nickname") val authorNickname: String? = null,
     @SerialName("is_anonymous") val isAnonymous: Boolean = false,
-    @SerialName("cat1_score") val cat1Score: Double,
-    @SerialName("cat2_score") val cat2Score: Double,
-    @SerialName("has_bonus") val hasBonus: Boolean = false,
+    val scores: List<Double> = emptyList(),
+    @SerialName("awarded_bonuses") val awardedBonuses: List<Int> = emptyList(),
     val note: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null
-) {
-    /**
-     * Calcola il punteggio complessivo su scala 0.0 - 11.0 (10 + punto bonus/lode).
-     */
-    val totalScore: Double
-        get() = cat1Score.coerceIn(0.0, 5.0) +
-                cat2Score.coerceIn(0.0, 5.0) +
-                if (hasBonus) 1.0 else 0.0
-}
-
-/**
- * Rappresenta un gruppo condiviso tra amici accessibile tramite [inviteCode].
- */
-@Serializable
-data class FriendGroup(
-    val id: String? = null,
-    @SerialName("invite_code") val inviteCode: String,
-    val name: String,
-    @SerialName("created_by_device_id") val createdByDeviceId: String,
-    @SerialName("cat1_label") val cat1Label: String = "Categoria 1",
-    @SerialName("cat2_label") val cat2Label: String = "Categoria 2",
-    @SerialName("bonus_label") val bonusLabel: String = "Bonus",
-    @SerialName("scale_max") val scaleMax: Double = 11.0,
-    @SerialName("logo_uri") val logoUri: String? = null,
-    @SerialName("comments_enabled") val commentsEnabled: Boolean = true,
-    @SerialName("created_at") val createdAt: String? = null
 )
 
 /**
- * Stato del form di valutazione:
- * - [Create]: creazione di un nuovo soggetto con etichette libere.
- * - [Contribute]: aggiunta del proprio voto a un soggetto esistente (etichette bloccate).
+ * Riga della tabella `group_members`: rende visibili i partecipanti (anche prima del
+ * loro primo voto) e il loro avatar. I membri anonimi non condividono nickname né avatar.
+ */
+@Serializable
+data class GroupMembership(
+    @SerialName("group_id") val groupId: String,
+    @SerialName("device_id") val deviceId: String,
+    val nickname: String? = null,
+    @SerialName("avatar_data") val avatarData: String? = null,
+    @SerialName("is_anonymous") val isAnonymous: Boolean = false,
+    @SerialName("joined_at") val joinedAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null
+)
+
+/**
+ * Modalità della Pagina Voto:
+ * - [Create]: l'Amministratore propone un nuovo soggetto e assegna il primo voto.
+ * - [Contribute]: voto su un soggetto esistente; nome, tipologia ed etichette sono in sola lettura.
  */
 sealed interface RatingFormMode {
     data object Create : RatingFormMode
     data class Contribute(val existingSubject: SubjectInstance) : RatingFormMode
 }
 
-@Serializable
-data class GroupLeaderboardEntry(
-    @SerialName("subject_instance_id") val subjectInstanceId: String,
-    @SerialName("group_id") val groupId: String,
+/**
+ * Dati inseriti nella Pagina Voto, validati da `ScoreEngine.validateRating`.
+ */
+data class RatingInput(
+    val scores: List<Double>,
+    val awardedBonuses: Set<Int>,
+    val anonymous: Boolean,
+    val note: String
+)
+
+/**
+ * Bozza di configurazione del gruppo compilata in creazione o nella gestione gruppo.
+ * [logo] è una miniatura in formato data URI (o null).
+ */
+data class GroupDraft(
     val name: String,
-    @SerialName("subject_type") val subjectType: SubjectType,
-    @SerialName("cat1_label") val cat1Label: String,
-    @SerialName("cat2_label") val cat2Label: String,
-    @SerialName("bonus_label") val bonusLabel: String,
-    @SerialName("total_votes") val totalVotes: Int,
-    @SerialName("avg_cat1") val avgCat1: Double? = null,
-    @SerialName("avg_cat2") val avgCat2: Double? = null,
-    @SerialName("avg_total_score") val avgTotalScore: Double? = null,
-    @SerialName("bonus_percentage") val bonusPercentage: Double? = null
+    val logo: String?,
+    val categories: List<String>,
+    val scoreMax: Double,
+    val scoreStep: Double,
+    val bonuses: List<BonusDefinition>,
+    val commentsEnabled: Boolean
+)
+
+/**
+ * Statistiche aggregate di un soggetto (medie aritmetiche sui voti del gruppo).
+ *
+ * @property averageBase media dei voti (media delle categorie di ciascun voto).
+ * @property averageBonus media dei punti bonus per voto.
+ * @property averageTotal media dei totali = [averageBase] + [averageBonus].
+ * @property categoryAverages media di ogni categoria, allineata alle categorie del gruppo.
+ * @property bonusRates quota (0..1) di voti che hanno assegnato ciascun bonus.
+ */
+data class SubjectStats(
+    val votes: Int,
+    val averageBase: Double,
+    val averageBonus: Double,
+    val averageTotal: Double,
+    val categoryAverages: List<Double>,
+    val bonusRates: List<Double>
+) {
+    val hasVotes: Boolean
+        get() = votes > 0
+}
+
+/**
+ * Soggetto con le sue statistiche e la posizione in classifica ([position] è null finché
+ * il soggetto non riceve il primo voto).
+ */
+data class RankedSubject(
+    val subject: SubjectInstance,
+    val stats: SubjectStats,
+    val position: Int?
+)
+
+/**
+ * Partecipante mostrato nella barra membri e nella schermata Gruppo.
+ * Per i membri anonimi [displayName] è "Utente Anonimo" e [avatar] è sempre null.
+ */
+data class GroupMember(
+    val deviceId: String,
+    val displayName: String,
+    val avatar: String? = null,
+    val isAdmin: Boolean = false,
+    val isAnonymous: Boolean = false
 )
 
 @Serializable
@@ -106,57 +213,64 @@ data class GroupInsert(
     @SerialName("invite_code") val inviteCode: String,
     val name: String,
     @SerialName("created_by_device_id") val createdByDeviceId: String,
-    @SerialName("cat1_label") val cat1Label: String,
-    @SerialName("cat2_label") val cat2Label: String,
-    @SerialName("bonus_label") val bonusLabel: String,
-    @SerialName("scale_max") val scaleMax: Double,
-    @SerialName("logo_uri") val logoUri: String? = null,
-    @SerialName("comments_enabled") val commentsEnabled: Boolean = true
+    val categories: List<String>,
+    val bonuses: List<BonusDefinition>,
+    @SerialName("score_max") val scoreMax: Double,
+    @SerialName("score_step") val scoreStep: Double,
+    @SerialName("logo_uri") val logoUri: String?,
+    @SerialName("comments_enabled") val commentsEnabled: Boolean
 )
 
+/**
+ * Payload di aggiornamento del gruppo. Nessun campo ha valori di default: con la
+ * serializzazione di supabase-kt i default verrebbero omessi dal JSON.
+ */
 @Serializable
 data class GroupUpdate(
     val name: String,
-    @SerialName("cat1_label") val cat1Label: String,
-    @SerialName("cat2_label") val cat2Label: String,
-    @SerialName("bonus_label") val bonusLabel: String,
-    @SerialName("scale_max") val scaleMax: Double,
+    val categories: List<String>,
+    val bonuses: List<BonusDefinition>,
+    @SerialName("score_max") val scoreMax: Double,
+    @SerialName("score_step") val scoreStep: Double,
     @SerialName("logo_uri") val logoUri: String?,
     @SerialName("comments_enabled") val commentsEnabled: Boolean
 )
 
 @Serializable
 data class SubjectInsert(
-    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("group_id") val groupId: String,
     val name: String,
+    val subtitle: String?,
     @SerialName("subject_type") val subjectType: SubjectType,
-    @SerialName("cat1_label") val cat1Label: String,
-    @SerialName("cat2_label") val cat2Label: String,
-    @SerialName("bonus_label") val bonusLabel: String,
     @SerialName("created_by_device_id") val createdByDeviceId: String
 )
 
+/**
+ * Payload dell'upsert sul vincolo `(subject_instance_id, device_id)`.
+ * Tutti i campi sono sempre serializzati: PostgREST aggiorna solo le colonne presenti,
+ * quindi un campo omesso (es. una nota cancellata) non verrebbe azzerato.
+ */
 @Serializable
 data class RatingUpsert(
     @SerialName("subject_instance_id") val subjectInstanceId: String,
     @SerialName("device_id") val deviceId: String,
-    @SerialName("author_nickname") val authorNickname: String,
+    @SerialName("author_nickname") val authorNickname: String?,
     @SerialName("is_anonymous") val isAnonymous: Boolean,
-    @SerialName("cat1_score") val cat1Score: Double,
-    @SerialName("cat2_score") val cat2Score: Double,
-    @SerialName("has_bonus") val hasBonus: Boolean,
+    val scores: List<Double>,
+    @SerialName("awarded_bonuses") val awardedBonuses: List<Int>,
     val note: String?,
     @SerialName("updated_at") val updatedAt: String
 )
 
-data class SubjectWithRating(
-    val subject: SubjectInstance,
-    val rating: Rating
-)
-
+/**
+ * Payload dell'upsert sul vincolo `(group_id, device_id)` della tabella `group_members`.
+ */
 @Serializable
-data class GroupMember(
-    val deviceId: String,
-    val nickname: String,
-    val isAdmin: Boolean = false
+data class MembershipUpsert(
+    @SerialName("group_id") val groupId: String,
+    @SerialName("device_id") val deviceId: String,
+    val nickname: String?,
+    @SerialName("avatar_data") val avatarData: String?,
+    @SerialName("is_anonymous") val isAnonymous: Boolean,
+    @SerialName("updated_at") val updatedAt: String
 )

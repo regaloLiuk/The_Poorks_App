@@ -10,11 +10,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
+// Il nome del file resta invariato per conservare identità e gruppi delle installazioni esistenti.
 private val Context.dataStore by preferencesDataStore(name = "rankly_user_prefs")
 
 /**
- * Gestisce la persistenza locale tramite Jetpack DataStore per l'architettura Zero-Login.
- * Salva l'UUID univoco del dispositivo, il nickname locale e i codici invito dei gruppi salvati.
+ * Persistenza locale (Jetpack DataStore) dell'architettura Zero-Login:
+ * UUID del dispositivo, nickname, avatar, codici dei gruppi salvati e gruppo selezionato.
  */
 class UserPreferencesManager(private val context: Context) {
 
@@ -23,29 +24,39 @@ class UserPreferencesManager(private val context: Context) {
         private val KEY_NICKNAME = stringPreferencesKey("local_nickname")
         private val KEY_AVATAR_URI = stringPreferencesKey("local_avatar_uri")
         private val KEY_JOINED_GROUP_CODES = stringSetPreferencesKey("joined_group_codes")
+        private val KEY_SELECTED_GROUP_CODE = stringPreferencesKey("selected_group_code")
     }
 
     /**
-     * Recupera o genera al primo avvio l'ID univoco associato a questa installazione.
+     * Recupera o genera al primo avvio l'ID univoco dell'installazione.
+     * La generazione avviene dentro `edit` (transazione atomica): due chiamate concorrenti
+     * al primo avvio non possono produrre due UUID diversi.
      */
     suspend fun getOrCreateDeviceId(): String {
-        val prefs = context.dataStore.data.first()
-        val existingId = prefs[KEY_DEVICE_ID]
-        if (!existingId.isNullOrBlank()) return existingId
-
-        val newId = UUID.randomUUID().toString()
-        context.dataStore.edit { it[KEY_DEVICE_ID] = newId }
-        return newId
+        context.dataStore.data.first()[KEY_DEVICE_ID]
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        var deviceId = ""
+        context.dataStore.edit { prefs ->
+            val existing = prefs[KEY_DEVICE_ID]
+            deviceId = if (existing.isNullOrBlank()) {
+                UUID.randomUUID().toString().also { prefs[KEY_DEVICE_ID] = it }
+            } else {
+                existing
+            }
+        }
+        return deviceId
     }
 
     val nicknameFlow: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_NICKNAME] ?: ""
+        prefs[KEY_NICKNAME].orEmpty()
     }
 
     suspend fun setNickname(nickname: String) {
         context.dataStore.edit { it[KEY_NICKNAME] = nickname.trim() }
     }
 
+    /** Avatar locale salvato come miniatura JPEG in formato data URI (vedi [ImageCodec]). */
     val avatarUriFlow: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[KEY_AVATAR_URI].orEmpty()
     }
@@ -66,9 +77,20 @@ class UserPreferencesManager(private val context: Context) {
     }
 
     suspend fun removeGroupCode(inviteCode: String) {
+        val code = inviteCode.uppercase().trim()
         context.dataStore.edit { prefs ->
             val current = prefs[KEY_JOINED_GROUP_CODES] ?: emptySet()
-            prefs[KEY_JOINED_GROUP_CODES] = current - inviteCode.uppercase().trim()
+            prefs[KEY_JOINED_GROUP_CODES] = current - code
+            if (prefs[KEY_SELECTED_GROUP_CODE] == code) prefs.remove(KEY_SELECTED_GROUP_CODE)
         }
+    }
+
+    /** Ultimo gruppo aperto in Dashboard: viene ripristinato al riavvio dell'app. */
+    val selectedGroupCodeFlow: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[KEY_SELECTED_GROUP_CODE]
+    }
+
+    suspend fun setSelectedGroupCode(inviteCode: String) {
+        context.dataStore.edit { it[KEY_SELECTED_GROUP_CODE] = inviteCode.uppercase().trim() }
     }
 }

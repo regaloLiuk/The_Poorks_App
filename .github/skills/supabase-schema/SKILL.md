@@ -1,70 +1,72 @@
 ---
 name: supabase-schema
-description: Schema DDL PostgreSQL per Supabase, viste aggregate e vincoli per l'architettura zero-login.
+description: Schema PostgreSQL per Supabase (v2), vincoli, tabella membri e regole per l'architettura zero-login.
 ---
 
 # Skill: Schema Database Relazionale (Supabase / PostgreSQL)
 
-Usa questo schema SQL come riferimento unico per le tabelle, i vincoli e le query dei Repository Kotlin.
+Il riferimento unico ed eseguibile è `supabase/schema.sql`: script **idempotente** che crea lo schema v2 su un
+progetto nuovo oppure migra un database v1 (due categorie fisse) preservando i totali già espressi.
+
+## Tabelle
 
 ```sql
--- 1. Tabella Gruppi di Amici (created_by_device_id identifica l'Amministratore del gruppo)
-CREATE TABLE public.groups (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    invite_code VARCHAR(12) UNIQUE NOT NULL, -- Es. "RANK-99B"
+-- 1. Gruppi: created_by_device_id identifica l'Amministratore; la configurazione di voto vive qui.
+public.groups (
+    id UUID PRIMARY KEY,
+    invite_code VARCHAR(12) UNIQUE NOT NULL,      -- es. "POORK-7KQ2MX"
     name VARCHAR(80) NOT NULL,
     created_by_device_id VARCHAR(64) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+    categories JSONB NOT NULL,                    -- ["Recitazione", "Carisma"]  (1..5)
+    bonuses JSONB NOT NULL,                       -- [{"name": "Iconico", "value": 1}]  (0..3)
+    score_max NUMERIC(4,1) NOT NULL,              -- 1..100, il minimo è sempre 0
+    score_step NUMERIC(2,1) NOT NULL,             -- 0.5 oppure 1
+    logo_uri TEXT,                                -- miniatura JPEG in data URI
+    comments_enabled BOOLEAN NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+)
 
--- 2. Istanze dei Soggetti proposti dall'Amministratore
-CREATE TABLE public.subject_instances (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+-- 2. Soggetti proposti dall'Amministratore (nessuna etichetta copiata: derivano dal gruppo).
+public.subject_instances (
+    id UUID PRIMARY KEY,
     group_id UUID REFERENCES public.groups(id) ON DELETE CASCADE,
     name VARCHAR(120) NOT NULL,
+    subtitle VARCHAR(80),                         -- contesto facoltativo, es. "Breaking Bad"
     subject_type VARCHAR(20) NOT NULL CHECK (subject_type IN ('REAL', 'FICTIONAL')),
-    cat1_label VARCHAR(50) NOT NULL,
-    cat2_label VARCHAR(50) NOT NULL,
-    bonus_label VARCHAR(50) NOT NULL DEFAULT 'Bonus',
     created_by_device_id VARCHAR(64) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+    created_at TIMESTAMPTZ NOT NULL
+)
 
--- 3. Singole Valutazioni e Note
-CREATE TABLE public.ratings (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+-- 3. Voti e note: un voto per dispositivo e soggetto, aggiornato via upsert.
+public.ratings (
+    id UUID PRIMARY KEY,
     subject_instance_id UUID NOT NULL REFERENCES public.subject_instances(id) ON DELETE CASCADE,
     device_id VARCHAR(64) NOT NULL,
-    author_nickname VARCHAR(50),
-    is_anonymous BOOLEAN NOT NULL DEFAULT false,
-    cat1_score NUMERIC(2,1) NOT NULL CHECK (cat1_score >= 0.0 AND cat1_score <= 5.0),
-    cat2_score NUMERIC(2,1) NOT NULL CHECK (cat2_score >= 0.0 AND cat2_score <= 5.0),
-    has_bonus BOOLEAN NOT NULL DEFAULT false,
+    author_nickname VARCHAR(50),                  -- sempre NULL se is_anonymous
+    is_anonymous BOOLEAN NOT NULL,
+    scores JSONB NOT NULL,                        -- [8, 9.5] allineato alle categorie
+    awarded_bonuses JSONB NOT NULL,               -- [0] indici dei bonus assegnati
     note VARCHAR(280),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT unique_vote_per_device UNIQUE (subject_instance_id, device_id)
-);
+)
 
-CREATE INDEX idx_subject_instances_group_id ON public.subject_instances(group_id);
-CREATE INDEX idx_ratings_subject_instance_id ON public.ratings(subject_instance_id);
-CREATE INDEX idx_ratings_device_id ON public.ratings(device_id);
-
--- 4. Vista per Classifiche di Gruppo Aggregate
-CREATE OR REPLACE VIEW public.group_leaderboard_view AS
-SELECT
-    si.id AS subject_instance_id,
-    si.group_id,
-    si.name,
-    si.subject_type,
-    si.cat1_label,
-    si.cat2_label,
-    si.bonus_label,
-    COUNT(r.id) AS total_votes,
-    ROUND(AVG(r.cat1_score), 2) AS avg_cat1,
-    ROUND(AVG(r.cat2_score), 2) AS avg_cat2,
-    ROUND(AVG(r.cat1_score + r.cat2_score + CASE WHEN r.has_bonus THEN 1.0 ELSE 0.0 END), 2) AS avg_total_score
-FROM public.subject_instances si
-LEFT JOIN public.ratings r ON r.subject_instance_id = si.id
-WHERE si.group_id IS NOT NULL
-GROUP BY si.id;
+-- 4. Membri: partecipanti visibili anche prima del primo voto, con avatar condiviso.
+public.group_members (
+    group_id UUID REFERENCES public.groups(id) ON DELETE CASCADE,
+    device_id VARCHAR(64),
+    nickname VARCHAR(50),                         -- NULL se anonimo
+    avatar_data TEXT,                             -- miniatura JPEG in data URI, NULL se anonimo
+    is_anonymous BOOLEAN NOT NULL,
+    joined_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (group_id, device_id)
+)
 ```
+
+## Regole per i Repository Kotlin
+* Filtrare sempre lato database (`eq`, `isIn` su gruppo, soggetti o dispositivo): non scaricare mai l'intera tabella.
+* Upsert dei voti con `onConflict = "subject_instance_id,device_id"`, dei membri con `onConflict = "group_id,device_id"`.
+* I DTO di insert/upsert non devono avere valori di default: la serializzazione di supabase-kt li ometterebbe e PostgREST non aggiornerebbe quelle colonne.
+* Classifiche e medie si calcolano nell'app con `ScoreEngine` (la vista `group_leaderboard_view` della v1 è stata rimossa).
+* Realtime è abilitato dallo script su `groups`, `subject_instances`, `ratings` e `group_members`.

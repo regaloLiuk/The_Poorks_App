@@ -12,7 +12,7 @@ Il tuo compito è implementare il layer di presentazione, la navigazione e la ge
 * Implementare la navigazione principale tramite Bottom Navigation Bar con le sezioni: **Dashboard** (default), **Da Valutare** (con badge conteggio), azione centrale `+` (contestuale al ruolo Admin/Valutatore), **Gruppo Voto** e **Profilo**.
 * Implementare la **Dashboard** con *Stories Bar* dei membri del gruppo (evidenziando il badge `[ADMIN]`) e classifica generale ordinata per punteggio medio decrescente con podio visivo (`#1`, `#2`, `#3`).
 * Implementare **Da Valutare** filtrando i soggetti del gruppo non ancora votati dal `device_id` corrente.
-* Implementare **Pagina Voto** gestendo `RatingFormMode.Create` (abilitato solo per l'Amministratore del gruppo) e `RatingFormMode.Contribute` (etichette bloccate in sola lettura, slider `0.0..5.0` step `0.5`, toggle bonus `+1`, switch anonimato, campo note max 280 caratteri e *Social Notes Wall*).
+* Implementare **Pagina Voto** gestendo `RatingFormMode.Create` (abilitato solo per l'Amministratore del gruppo) e `RatingFormMode.Contribute` (nome, tipologia, categorie e bonus in sola lettura, uno slider per categoria sulla scala del gruppo, un interruttore per bonus, switch anonimato, campo note max 280 caratteri e *Social Notes Wall*).
 * Predisporre gli scheletri navigabili per **Gruppo Voto** (editabile solo dall'Admin) e **Profilo**.
 
 ## Linee Guida Operative

@@ -1,36 +1,33 @@
-# Rankly (Android)
+# The Poorks App (Android)
 
-> **Valuta personaggi iconici e persone reali, crea classifiche con i tuoi amici e scopri chi conquista la Lode (11/11).**
+> **Valuta personaggi iconici e persone reali, crea classifiche con i tuoi amici e scopri chi conquista la lode.**
 
-**Rankly** è un'applicazione Android nativa progettata per trasformare le discussioni tra amici su serie TV, film, cultura pop e persone reali in classifiche dinamiche e condivise. Niente registrazioni complesse, niente password: crei un gruppo, condividi il codice invito e inizi subito a votare.
+**The Poorks App** (nome in codice *Rankly*, package `com.rankly.app`) è un'applicazione Android nativa che trasforma le discussioni tra amici su serie TV, film, cultura pop e persone reali in classifiche dinamiche e condivise. Niente registrazioni né password: crei un gruppo, condividi il codice invito e inizi subito a votare.
 
 ---
 
 ## Funzionalità Principali
 
-* **Primo Avvio:** Schermata iniziale dedicata alla scelta tra creazione di un nuovo gruppo o ingresso tramite codice invito.
-* **Creazione Gruppo:** Nome, logo caricato dal dispositivo, categorie 1 e 2, etichetta bonus, scala di voto e commenti configurabili dall'Amministratore.
-* **Ingresso nel Gruppo:** Supporto a nickname locale o modalità votante anonimo.
-* **Avatar:** Foto caricata dal dispositivo dal primo avvio o dalla schermata Profilo.
-* **Dashboard Attiva:** Selettore rapido dei gruppi salvati, barra di ricerca soggetti/categorie e filtri per tipologia Reale/Fantasia.
-* **Partecipanti Reali:** La barra membri mostra l'Amministratore e i dispositivi effettivamente presenti tramite votazioni, senza dati segnaposto.
-* **Gestione Gruppo:** L'Amministratore accede a una schermata dedicata per modificare nome, logo, categorie, bonus, scala e commenti.
-
-* **Ruoli Chiari nel Gruppo:**
-  * **Amministratore Gruppo:** Crea il gruppo, gestisce le impostazioni e propone i nuovi soggetti da valutare definendo le categorie di giudizio. Partecipa a sua volta alle votazioni.
-  * **Valutatori:** Partecipano al gruppo tramite codice invito, votano i soggetti proposti dall'Amministratore e lasciano note nella bacheca condivisa.
-* **Sistema di Valutazione 0–11 (10 con Lode):**
-  * **Categoria 1 (`0.0` – `5.0`, step `0.5`):** Prima dimensione di giudizio (es. *Carisma*, *Recitazione*, *Simpatia*).
-  * **Categoria 2 (`0.0` – `5.0`, step `0.5`):** Seconda dimensione di giudizio (es. *Scrittura*, *Stile*, *Coerenza*).
-  * **Punto Bonus (`0` o `+1`):** Etichetta personalizzabile dal creatore (es. *Iconico*, *Plot Twist*, *Effetto Wow*) che assegna la Lode portando il punteggio massimo a **11.0**.
-  * **Coerenza Matematica:** Le etichette delle categorie e del bonus vengono fissate alla creazione del soggetto e bloccate in sola lettura per tutti i valutatori del gruppo.
+* **Primo Avvio:** profilo locale (nickname + avatar) e scelta tra **creare un gruppo** o **unirsi con codice invito**, anche come votante anonimo.
+* **Creazione Gruppo (Amministratore):** nome, logo, **numero e nomi delle categorie (1–5)**, **scala di voto** (da 0 a un massimo tra 1 e 100, passo 0,5 o 1), **bonus (0–3) con nome e valore** e commenti attivabili.
+* **Motore di voto:**
+  * **Voto** = media delle categorie.
+  * **Bonus** = valori fissi che **non entrano nella media** ma si sommano dopo.
+  * **Totale** = Voto + bonus assegnati. Esempio: scala 0–10, Recitazione 8 e Carisma 9, bonus "Iconico" +1 → Voto 8,5 · **Totale 9,5 / 11**.
+  * Le classifiche usano la media dei Totali dei membri; voto e bonus restano sempre visibili separatamente.
+  * Dopo il primo voto del gruppo **numero di categorie, scala e valori dei bonus si bloccano** (le medie restano coerenti); i nomi restano modificabili.
+* **Ruoli nel Gruppo:**
+  * **Amministratore:** propone i soggetti, gestisce impostazioni e moderazione (eliminazione soggetti), vota.
+  * **Valutatori:** votano i soggetti, lasciano note, vedono le info del gruppo in sola lettura.
+* **Partecipanti e Avatar:** barra partecipanti con avatar condivisi (miniature salvate su Supabase), badge `ADMIN`, membri anonimi mostrati come *Utente Anonimo*.
 * **Navigazione a 5 Sezioni:**
-  1. **Dashboard:** Classifica generale del gruppo aggiornata in tempo reale con podio visivo, medie per categoria e storie dei membri.
-  2. **Da Valutare:** Bacheca delle proposte inserite dall'Amministratore che non hai ancora votato.
-  3. **Pagina Voto:** Scheda interattiva con slider a scatti, toggle bonus, punteggio stimato live, opzione **Voto Anonimo** e **Social Notes Wall**.
-  4. **Gruppo Voto:** Gestione del gruppo e dei partecipanti (modificabile dall'Amministratore, sola lettura per i Valutatori — *in sviluppo*).
-  5. **Profilo:** Personalizzazione del nickname locale e riepilogo attività (*in sviluppo*).
-* **Zero-Login & Privacy:** Identificazione istantanea tramite UUID salvato localmente sul dispositivo (`Jetpack DataStore`) + nickname locale, con possibilità di pubblicare voti e commenti in forma anonima.
+  1. **Classifica (Dashboard):** podio #1–#3, ricerca, filtri Fantasia/Reali, selettore gruppi, statistiche Bento.
+  2. **Da votare:** soggetti non ancora votati, con badge contatore.
+  3. **`+` centrale:** l'Amministratore propone un soggetto; il Valutatore apre il primo soggetto da votare.
+  4. **Gruppo:** codice invito copiabile/condivisibile, regole di voto, membri, partecipazione anonima, gestione (Admin).
+  5. **Profilo:** nickname, avatar, ID dispositivo, statistiche e "I miei voti" (inclusi quelli anonimi).
+* **Pagina Voto & Social Notes Wall:** slider per ogni categoria, bonus, totale live, nota (max 280 caratteri), voto anonimo e bacheca note del gruppo.
+* **Aggiornamenti in tempo reale** tramite Supabase Realtime.
 
 ---
 
@@ -39,37 +36,38 @@
 | Livello | Tecnologia |
 | :--- | :--- |
 | **Linguaggio** | Kotlin (100% nativo) |
-| **UI & Design System** | Jetpack Compose + Material 3 (Dark-First Bento UI) |
-| **Architettura** | MVVM Unidirezionale + Clean Architecture + `StateFlow` |
+| **UI & Design System** | Jetpack Compose + Material 3 — Dark-First Bento UI con la palette del logo (navy, rosa, oro/arancio) |
+| **Architettura** | MVVM unidirezionale con un unico `StateFlow<RanklyUiState>` |
 | **Persistenza Locale** | Jetpack DataStore (Preferences) |
 | **Backend & Database** | Supabase (PostgreSQL, PostgREST, Realtime) |
-| **Build & Testing** | Gradle (Kotlin DSL) + Android Virtual Device (AVD) |
+| **Build & Testing** | Gradle (Kotlin DSL + version catalog), test JUnit sul motore di voto, AVD |
 
 ---
 
 ## Struttura del Repository
 
 ```text
-rankly-android/
-├── README.md                          # Panoramica del progetto (questo file)
-├── AGENT_SPECS_AND_FLOWS.md           # Specifiche tecniche, ruoli e flussi per agenti AI
+The_Poorks_App/
+├── README.md                          # Questo file
+├── riepilogo_progetto_rankly.md       # Contesto e decision log del progetto
+├── local.properties.example           # Modello per le chiavi Supabase
 ├── supabase/
-│   └── schema.sql                     # DDL PostgreSQL, indici e viste aggregate
-├── .github/
-│   ├── copilot-instructions.md        # Direttive globali di sviluppo per AI
-│   ├── agents/
-│   │   ├── android-architect.agent.md # Agente UI Compose, ViewModel e Navigazione
-│   │   └── supabase-backend.agent.md  # Agente DB PostgreSQL, Realtime e Repository
-│   ├── skills/
-│   │   ├── rating-engine/SKILL.md     # Regole matematiche 0-11 e anonimato
-│   │   └── supabase-schema/SKILL.md   # Riferimento schema relazionale
-│   └── ui_specs/
-│       ├── DASHBOARD.md               # Specifica schermata Classifica Generale
-│       ├── DA_VALUTARE.md             # Specifica schermata Soggetti in attesa di voto
-│       ├── PAGINA_VOTO.md             # Specifica schermata Valutazione & Note Social
-│       ├── GRUPPO_VOTO.md             # Specifica schermata Gestione/Info Gruppo
-│       └── PROFILO.md                 # Specifica schermata Profilo Utente
-└── app/                               # Codice sorgente Android (Kotlin + Compose)
+│   └── schema.sql                     # Schema v2 idempotente (+ migrazione dalla v1)
+├── .github/                           # Istruzioni, agenti, skill e specifiche UI
+└── app/src/
+    ├── main/java/com/rankly/app/
+    │   ├── MainActivity.kt            # Edge-to-edge + tema brand
+    │   ├── domain/                    # ScoreEngine, GroupRules, MemberResolver, formattatori
+    │   ├── data/local/                # DataStore, ImageCodec (miniature avatar/logo)
+    │   ├── data/remote/               # Client Supabase e repository
+    │   └── ui/
+    │       ├── theme/                 # Colori, tipografia, forme (PoorksTheme)
+    │       ├── components/            # Card Bento, badge, avatar, input, stati
+    │       ├── dashboard/  pending/  rating/  group/  onboarding/  profile/
+    │       ├── MainNavigation.kt      # Route salvabili + Bottom Bar
+    │       ├── RanklyRootScreen.kt    # Radice, navigazione ed esiti
+    │       └── RanklyViewModel.kt     # Stato unico, caricamento, Realtime, azioni
+    └── test/java/com/rankly/app/domain/   # Test JUnit del motore di voto
 ```
 
 ---
@@ -77,15 +75,16 @@ rankly-android/
 ## Avvio Rapido (Setup Locale)
 
 1. **Configura Supabase:**
-   * Crea un nuovo progetto su [Supabase](https://supabase.com).
-   * Apri l'**SQL Editor** ed esegui lo script `supabase/schema.sql` per creare le tabelle `groups`, `subject_instances`, `ratings` e la vista `group_leaderboard_view`.
-   * Abilita **Realtime** sulle tabelle `ratings` e `subject_instances`.
-2. **Configura le Variabili d'Ambiente:**
-   * Copia `local.properties.example` in `local.properties` nella root del progetto:
+   * Crea un progetto su [Supabase](https://supabase.com).
+   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app.
+   * Prima di un rilascio pubblico definisci policy RLS adeguate (l'architettura zero-login usa la chiave anon).
+2. **Configura le chiavi:**
+   * Copia `local.properties.example` in `local.properties` nella root del progetto e inserisci i valori del tuo progetto:
      ```properties
      SUPABASE_URL="https://tuo-progetto.supabase.co"
      SUPABASE_ANON_KEY="la-tua-chiave-anon-pubblica"
      ```
-3. **Compila ed Esegui su Emulatore:**
-   * Sincronizza Gradle (`./gradlew assembleDebug`).
-   * Avvia uno o più **Android Virtual Device (AVD)** per testare in tempo reale la creazione di soggetti lato *Amministratore* e l'invio dei voti lato *Valutatore*.
+3. **Compila ed esegui:**
+   * Usa un JDK 17 o superiore (Android Studio usa il proprio JBR).
+   * `./gradlew assembleDebug` per compilare, `./gradlew testDebugUnitTest` per i test del motore di voto.
+   * Avvia uno o più **AVD** per provare in parallelo il ruolo di Amministratore e di Valutatore.
