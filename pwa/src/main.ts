@@ -1,6 +1,6 @@
 import "./styles.css";
 import { joinGroup, loadGroupData, loadGroups, saveRating, createSubject } from "./api";
-import { isConfigured, requireSupabase } from "./supabase";
+import { ensureAuthenticatedDeviceId, isConfigured, requireSupabase } from "./supabase";
 import { addGroupCode, ensureProfile, loadGroupCodes, loadProfile, saveProfile } from "./storage";
 import { baseScore, bonusPoints, formatScore, totalScore } from "./score";
 import type { Group, Member, Profile, Rating, Subject } from "./types";
@@ -365,6 +365,11 @@ async function initialize(): Promise<void> {
   state.loading = true;
   render();
   try {
+    const deviceId = await ensureAuthenticatedDeviceId();
+    if (state.profile && state.profile.deviceId !== deviceId) {
+      state.profile = { ...state.profile, deviceId };
+      saveProfile(state.profile);
+    }
     state.groups = await loadGroups(loadGroupCodes());
     state.selectedGroupId = state.groups[0]?.id ?? null;
     if (state.selectedGroupId) {
@@ -393,7 +398,8 @@ function bindEvents(): void {
     state.error = "";
     render();
     try {
-      const profile = ensureProfile(nickname, anonymous);
+      const deviceId = await ensureAuthenticatedDeviceId();
+      const profile = ensureProfile(nickname, anonymous, deviceId);
       const group = await joinGroup(code, profile);
       addGroupCode(group.invite_code);
       state.profile = profile;

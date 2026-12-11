@@ -35,7 +35,8 @@ class GroupRepository {
         code: String,
         nickname: String?,
         avatarData: String?,
-        anonymous: Boolean
+        anonymous: Boolean,
+        deviceId: String
     ): FriendGroup =
         client.postgrest.rpc(
             function = "join_group_by_invite_code",
@@ -44,6 +45,7 @@ class GroupRepository {
                 put("p_nickname", nickname)
                 put("p_avatar_data", avatarData)
                 put("p_anonymous", anonymous)
+                put("p_device_id", deviceId)
             }
         ).decodeSingle()
 

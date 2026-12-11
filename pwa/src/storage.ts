@@ -3,10 +3,6 @@ import type { Profile } from "./types";
 const PROFILE_KEY = "the-poorks-profile";
 const GROUPS_KEY = "the-poorks-group-codes";
 
-function createDeviceId(): string {
-  return crypto.randomUUID();
-}
-
 export function loadProfile(): Profile | null {
   const raw = localStorage.getItem(PROFILE_KEY);
   if (!raw) return null;
@@ -29,10 +25,9 @@ export function saveProfile(profile: Profile): void {
   localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
 }
 
-export function ensureProfile(nickname: string, anonymous: boolean): Profile {
-  const current = loadProfile();
+export function ensureProfile(nickname: string, anonymous: boolean, deviceId: string): Profile {
   const profile = {
-    deviceId: current?.deviceId ?? createDeviceId(),
+    deviceId,
     nickname: nickname.trim(),
     anonymous,
   };

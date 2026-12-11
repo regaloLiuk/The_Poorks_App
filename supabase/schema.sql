@@ -202,6 +202,72 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
 TO anon;
 
 -- ---------------------------------------------------------------------
+-- 5c. Ingresso tramite codice invito
+-- ---------------------------------------------------------------------
+-- La funzione verifica il codice prima di rendere visibile il gruppo e registra il membro
+-- nella stessa transazione. L'identità viene verificata dalla sessione anonima Supabase:
+-- il client non può usare un device_id diverso dal proprio UUID autenticato.
+CREATE OR REPLACE FUNCTION public.join_group_by_invite_code(
+    p_invite_code VARCHAR(12),
+    p_nickname VARCHAR(50),
+    p_avatar_data TEXT,
+    p_anonymous BOOLEAN,
+    p_device_id VARCHAR(64)
+)
+RETURNS public.groups
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    target_group public.groups;
+BEGIN
+    IF auth.uid() IS NULL OR auth.uid()::TEXT <> p_device_id THEN
+        RAISE EXCEPTION 'Identità Supabase non valida.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT *
+    INTO target_group
+    FROM public.groups
+    WHERE invite_code = upper(trim(p_invite_code))
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Codice invito non valido.'
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    INSERT INTO public.group_members (
+        group_id,
+        device_id,
+        nickname,
+        avatar_data,
+        is_anonymous,
+        updated_at
+    )
+    VALUES (
+        target_group.id,
+        p_device_id,
+        CASE WHEN p_anonymous THEN NULL ELSE p_nickname END,
+        CASE WHEN p_anonymous THEN NULL ELSE p_avatar_data END,
+        p_anonymous,
+        now()
+    )
+    ON CONFLICT (group_id, device_id) DO UPDATE
+    SET nickname = EXCLUDED.nickname,
+        avatar_data = EXCLUDED.avatar_data,
+        is_anonymous = EXCLUDED.is_anonymous,
+        updated_at = EXCLUDED.updated_at;
+
+    RETURN target_group;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.join_group_by_invite_code(VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.join_group_by_invite_code(VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR) TO anon;
+
+-- ---------------------------------------------------------------------
 -- 6. Realtime: pubblica le modifiche delle tabelle usate dall'app.
 -- ---------------------------------------------------------------------
 DO $$

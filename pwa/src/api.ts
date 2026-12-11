@@ -7,6 +7,7 @@ export async function joinGroup(code: string, profile: Profile): Promise<Group> 
     p_nickname: profile.anonymous ? null : profile.nickname,
     p_avatar_data: null,
     p_anonymous: profile.anonymous,
+    p_device_id: profile.deviceId,
   });
 
   if (error) throw error;

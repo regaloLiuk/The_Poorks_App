@@ -229,7 +229,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         val nicknameForGroup = if (anonymous) null else nickname.trim().take(GroupRules.MAX_NICKNAME_LENGTH).ifBlank { null }
         val avatarForGroup = if (anonymous) null else preferences.avatarUriFlow.first().takeIf { it.startsWith("data:") }
         val group = try {
-            groupRepository.joinByInviteCode(code, nicknameForGroup, avatarForGroup, anonymous)
+            groupRepository.joinByInviteCode(code, nicknameForGroup, avatarForGroup, anonymous, deviceId)
         } catch (exception: Exception) {
             if (exception.message.orEmpty().contains("Codice invito non valido", ignoreCase = true)) {
                 throw UserFacingException("Nessun gruppo trovato con il codice $code.")
