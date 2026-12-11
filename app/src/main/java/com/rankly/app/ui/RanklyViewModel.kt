@@ -757,15 +757,19 @@ private class UserFacingException(message: String) : Exception(message)
 private val SCHEMA_ERROR_HINTS =
     listOf("schema cache", "does not exist", "awarded_bonuses", "score_max", "column")
 private val DATABASE_PERMISSION_ERROR_HINTS = listOf("42501", "permission denied")
+private val ANONYMOUS_AUTH_ERROR_HINTS = listOf("anonymous sign-ins are disabled", "anonymous sign-in is disabled")
 
 /** Converte un'eccezione in un messaggio breve e comprensibile. */
-private fun Throwable.toUserMessage(fallback: String): String {
+internal fun Throwable.toUserMessage(fallback: String): String {
     if (this is UserFacingException) return message ?: fallback
     val chain = generateSequence(this) { it.cause }.toList()
     if (chain.any { it is IOException || it.javaClass.simpleName == "HttpRequestException" }) {
         return "Connessione non disponibile. Controlla la rete e riprova."
     }
     val details = chain.mapNotNull { it.message }.joinToString(" ")
+    if (ANONYMOUS_AUTH_ERROR_HINTS.any { details.contains(it, ignoreCase = true) }) {
+        return "Login anonimo disabilitato: abilita \"Anonymous Sign-ins\" in Supabase Dashboard > Authentication > Providers."
+    }
     if (DATABASE_PERMISSION_ERROR_HINTS.any { details.contains(it, ignoreCase = true) }) {
         return "Permessi Supabase non configurati: esegui lo script supabase/schema.sql."
     }
