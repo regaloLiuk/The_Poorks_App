@@ -8,7 +8,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import java.util.UUID
 
 // Il nome del file resta invariato per conservare identità e gruppi delle installazioni esistenti.
 private val Context.dataStore by preferencesDataStore(name = "rankly_user_prefs")
@@ -27,25 +26,13 @@ class UserPreferencesManager(private val context: Context) {
         private val KEY_SELECTED_GROUP_CODE = stringPreferencesKey("selected_group_code")
     }
 
-    /**
-     * Recupera o genera al primo avvio l'ID univoco dell'installazione.
-     * La generazione avviene dentro `edit` (transazione atomica): due chiamate concorrenti
-     * al primo avvio non possono produrre due UUID diversi.
-     */
-    suspend fun getOrCreateDeviceId(): String {
-        context.dataStore.data.first()[KEY_DEVICE_ID]
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
-        var deviceId = ""
-        context.dataStore.edit { prefs ->
-            val existing = prefs[KEY_DEVICE_ID]
-            deviceId = if (existing.isNullOrBlank()) {
-                UUID.randomUUID().toString().also { prefs[KEY_DEVICE_ID] = it }
-            } else {
-                existing
-            }
-        }
-        return deviceId
+    suspend fun getDeviceId(): String? =
+        context.dataStore.data.first()[KEY_DEVICE_ID]?.takeIf { it.isNotBlank() }
+
+    /** Conserva l'UUID verificato dalla sessione anonima Supabase. */
+    suspend fun setDeviceId(deviceId: String) {
+        require(deviceId.isNotBlank()) { "L'identità Supabase non può essere vuota." }
+        context.dataStore.edit { it[KEY_DEVICE_ID] = deviceId }
     }
 
     val nicknameFlow: Flow<String> = context.dataStore.data.map { prefs ->

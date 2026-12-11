@@ -6,6 +6,10 @@ import com.rankly.app.domain.model.GroupMembership
 import com.rankly.app.domain.model.GroupUpdate
 import com.rankly.app.domain.model.MembershipUpsert
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Accesso PostgREST alle tabelle `groups` e `group_members`.
@@ -13,7 +17,7 @@ import io.github.jan.supabase.postgrest.from
 class GroupRepository {
     private val client get() = SupabaseClientProvider.requireClient()
 
-    /** Cerca un gruppo per codice invito (normalizzato in maiuscolo). */
+    /** Cerca un gruppo già associato al dispositivo tramite il codice salvato localmente. */
     suspend fun findByInviteCode(code: String): FriendGroup? =
         client.from(GROUPS)
             .select {
@@ -22,6 +26,26 @@ class GroupRepository {
             }
             .decodeList<FriendGroup>()
             .firstOrNull()
+
+    /**
+     * Entra in un gruppo tramite una RPC SECURITY DEFINER: il codice invito può essere verificato
+     * prima che l'utente diventi membro, senza esporre l'intera tabella groups in lettura pubblica.
+     */
+    suspend fun joinByInviteCode(
+        code: String,
+        nickname: String?,
+        avatarData: String?,
+        anonymous: Boolean
+    ): FriendGroup =
+        client.postgrest.rpc(
+            function = "join_group_by_invite_code",
+            parameters = buildJsonObject {
+                put("p_invite_code", code.trim().uppercase())
+                put("p_nickname", nickname)
+                put("p_avatar_data", avatarData)
+                put("p_anonymous", anonymous)
+            }
+        ).decodeSingle()
 
     /** Gruppi per id: servono per mostrare i voti personali dati in gruppi già lasciati. */
     suspend fun findByIds(ids: Collection<String>): List<FriendGroup> {
