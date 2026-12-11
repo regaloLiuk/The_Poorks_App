@@ -6,6 +6,16 @@
 
 ---
 
+## Scarica l'APK
+
+[![Android CI and latest APK](https://github.com/regaloLiuk/The_Poorks_App/actions/workflows/android-release.yml/badge.svg)](https://github.com/regaloLiuk/The_Poorks_App/actions/workflows/android-release.yml)
+
+**[Scarica l'ultima versione APK](https://github.com/regaloLiuk/The_Poorks_App/releases/latest/download/app-debug.apk)**
+
+Il link punta sempre alla build più recente pubblicata automaticamente da GitHub Actions dopo ogni aggiornamento di `main`. L'APK è firmato con la chiave di debug Android: sul dispositivo abilita **Installa app sconosciute** per il browser o il gestore download.
+
+---
+
 ## Funzionalità Principali
 
 * **Primo Avvio:** profilo locale (nickname + avatar) e scelta tra **creare un gruppo** o **unirsi con codice invito**, anche come votante anonimo.
@@ -88,3 +98,16 @@ The_Poorks_App/
    * Usa un JDK 17 o superiore (Android Studio usa il proprio JBR).
    * `./gradlew assembleDebug` per compilare, `./gradlew testDebugUnitTest` per i test del motore di voto.
    * Avvia uno o più **AVD** per provare in parallelo il ruolo di Amministratore e di Valutatore.
+
+## Deploy Automatico su GitHub
+
+Il workflow [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) esegue test e build su ogni pull request e aggiorna automaticamente la release `latest` ad ogni push su `main`.
+
+1. Nel repository GitHub apri **Settings → Secrets and variables → Actions**.
+2. In **Variables** (oppure in **Secrets**) crea:
+   * `SUPABASE_URL`: URL pubblico del progetto Supabase.
+   * `SUPABASE_ANON_KEY`: chiave anon pubblica del progetto Supabase.
+3. Abilita in **Settings → Actions → General → Workflow permissions** l'opzione **Read and write permissions**.
+4. Esegui il primo push su `main` oppure avvia manualmente il workflow **Android CI and latest APK**.
+
+La release viene aggiornata senza creare una nuova versione ogni volta: il README usa l'URL stabile `releases/latest/download/app-debug.apk`.

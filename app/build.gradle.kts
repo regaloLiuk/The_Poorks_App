@@ -15,6 +15,16 @@ val localProperties = Properties().apply {
     }
 }
 
+// Local development uses local.properties; GitHub Actions supplies the same values as environment variables.
+fun configurationValue(name: String): String {
+    val localValue = localProperties.getProperty(name)?.trim()?.removeSurrounding("\"")
+    if (!localValue.isNullOrBlank()) {
+        return localValue
+    }
+
+    return providers.environmentVariable(name).orNull?.trim()?.removeSurrounding("\"").orEmpty()
+}
+
 android {
     namespace = "com.rankly.app"
     compileSdk = 35
@@ -28,8 +38,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        val supabaseUrl = localProperties.getProperty("SUPABASE_URL")?.trim()?.removeSurrounding("\"") ?: ""
-        val supabaseKey = localProperties.getProperty("SUPABASE_ANON_KEY")?.trim()?.removeSurrounding("\"") ?: ""
+        val supabaseUrl = configurationValue("SUPABASE_URL")
+        val supabaseKey = configurationValue("SUPABASE_ANON_KEY")
         buildConfigField("String", "SUPABASE_URL", "\"${supabaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
