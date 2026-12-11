@@ -399,7 +399,7 @@ private fun MainApp(
 private fun statusBanner(state: RanklyUiState, onRetry: () -> Unit): (@Composable () -> Unit)? {
     val refreshError = state.loadError
     if (refreshError != null) {
-        return @Composable {
+        return {
             InlineBanner(
                 message = "Aggiornamento non riuscito: $refreshError",
                 tone = BannerTone.Warning,
@@ -410,7 +410,7 @@ private fun statusBanner(state: RanklyUiState, onRetry: () -> Unit): (@Composabl
     }
     val realtimeError = state.realtimeError
     if (realtimeError != null) {
-        return @Composable { InlineBanner(message = realtimeError, tone = BannerTone.Info) }
+        return { InlineBanner(message = realtimeError, tone = BannerTone.Info) }
     }
     return null
 }

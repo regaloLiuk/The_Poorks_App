@@ -188,6 +188,20 @@ CREATE INDEX IF NOT EXISTS idx_ratings_device_id ON public.ratings(device_id);
 CREATE INDEX IF NOT EXISTS idx_group_members_device_id ON public.group_members(device_id);
 
 -- ---------------------------------------------------------------------
+-- 5b. Privilegi API
+-- ---------------------------------------------------------------------
+-- L'app usa esclusivamente la chiave anonima e identifica l'utente tramite
+-- device_id. Le tabelle create da uno script precedente possono non avere
+-- privilegi PostgREST: il grant esplicito rende la migrazione idempotente
+-- e permette alla nuova tabella group_members di essere letta e aggiornata.
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+    public.groups,
+    public.subject_instances,
+    public.ratings,
+    public.group_members
+TO anon;
+
+-- ---------------------------------------------------------------------
 -- 6. Realtime: pubblica le modifiche delle tabelle usate dall'app.
 -- ---------------------------------------------------------------------
 DO $$

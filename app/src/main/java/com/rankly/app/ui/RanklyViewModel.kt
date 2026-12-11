@@ -740,7 +740,9 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
 /** Errore di validazione con messaggio già pronto per l'utente. */
 private class UserFacingException(message: String) : Exception(message)
 
-private val SCHEMA_ERROR_HINTS = listOf("group_members", "schema cache", "does not exist", "awarded_bonuses", "score_max")
+private val SCHEMA_ERROR_HINTS =
+    listOf("schema cache", "does not exist", "awarded_bonuses", "score_max", "column")
+private val DATABASE_PERMISSION_ERROR_HINTS = listOf("42501", "permission denied")
 
 /** Converte un'eccezione in un messaggio breve e comprensibile. */
 private fun Throwable.toUserMessage(fallback: String): String {
@@ -750,6 +752,9 @@ private fun Throwable.toUserMessage(fallback: String): String {
         return "Connessione non disponibile. Controlla la rete e riprova."
     }
     val details = chain.mapNotNull { it.message }.joinToString(" ")
+    if (DATABASE_PERMISSION_ERROR_HINTS.any { details.contains(it, ignoreCase = true) }) {
+        return "Permessi Supabase non configurati: esegui lo script supabase/schema.sql."
+    }
     if (SCHEMA_ERROR_HINTS.any { details.contains(it, ignoreCase = true) }) {
         return "Il database Supabase non è aggiornato: esegui lo script supabase/schema.sql."
     }
