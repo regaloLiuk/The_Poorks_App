@@ -15,7 +15,7 @@ Pagina principale di default all'apertura dell'app. Mostra la classifica del gru
   * Primo cerchio: il proprio profilo con etichetta `"Il mio profilo"`.
   * Altri cerchi: i membri attivi del gruppo con avatar, nickname e badge `[ADMIN]` sul creatore del gruppo.
 * **Classifica Generale (Lista Card):**
-  * Card dei soggetti ordinati per Totale medio decrescente (media delle categorie + bonus, su `0` – `scala + bonus`); le prime 3 posizioni sono mostrate anche come podio visivo.
+  * Card dei soggetti ordinati per Totale medio decrescente (somma delle categorie + bonus, su `0` – `scala × numero categorie + bonus`); le prime 3 posizioni sono mostrate anche come podio visivo.
   * Ogni riga mostra:
     * **Posizione (`#1`, `#2`, `#3`, ...):** Badge numerico colorato (Oro, Argento, Bronzo per il podio; grigio neutro per le posizioni successive).
     * **Nome e contesto:** nome in grassetto (es. `"Walter White"`) e contesto facoltativo (es. `"Breaking Bad"`).

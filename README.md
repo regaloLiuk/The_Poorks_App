@@ -21,7 +21,7 @@ Il link punta sempre alla build più recente pubblicata automaticamente da GitHu
 * **Primo Avvio:** profilo locale (nickname + avatar) e scelta tra **creare un gruppo** o **unirsi con codice invito**, anche come votante anonimo.
 * **Creazione Gruppo (Amministratore):** nome, logo, **numero e nomi delle categorie (1–5)**, **scala di voto** (da 0 a un massimo tra 1 e 100, passo 0,5 o 1), **bonus (0–3) con nome e valore** e commenti attivabili.
 * **Motore di voto:**
-  * **Voto** = media delle categorie.
+  * **Voto** = somma delle categorie.
   * **Bonus** = valori fissi che **non entrano nella media** ma si sommano dopo.
   * **Totale** = Voto + bonus assegnati. Esempio: scala 0–10, Recitazione 8 e Carisma 9, bonus "Iconico" +1 → Voto 8,5 · **Totale 9,5 / 11**.
   * Le classifiche usano la media dei Totali dei membri; voto e bonus restano sempre visibili separatamente.

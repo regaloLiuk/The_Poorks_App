@@ -22,11 +22,11 @@ class ScoreEngineTest {
         Rating(subjectInstanceId = subjectId, deviceId = "device-$subjectId-${scores.sum()}", scores = scores.toList(), awardedBonuses = bonuses)
 
     @Test
-    fun `total is the category average plus bonuses outside the average`() {
+    fun `total is the category sum plus bonuses`() {
         val total = ScoreEngine.totalScore(listOf(8.0, 9.0), setOf(0), config)
 
-        assertEquals(9.5, total, 1e-9)
-        assertEquals(11.5, config.maxTotal, 1e-9)
+        assertEquals(18.0, total, 1e-9)
+        assertEquals(21.5, config.maxTotal, 1e-9)
     }
 
     @Test
@@ -54,9 +54,9 @@ class ScoreEngineTest {
         )
 
         assertEquals(2, stats.votes)
-        assertEquals(8.5, stats.averageBase, 1e-9)
+        assertEquals(17.0, stats.averageBase, 1e-9)
         assertEquals(0.5, stats.averageBonus, 1e-9)
-        assertEquals(9.0, stats.averageTotal, 1e-9)
+        assertEquals(17.5, stats.averageTotal, 1e-9)
         assertEquals(listOf(8.0, 9.0), stats.categoryAverages)
         assertEquals(listOf(0.5, 0.0), stats.bonusRates)
     }

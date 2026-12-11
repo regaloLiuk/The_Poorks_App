@@ -231,10 +231,11 @@ private fun SubjectHero(entry: RankedSubject, config: ScoringConfig) {
 private fun BreakdownCard(stats: SubjectStats, config: ScoringConfig) {
     BentoCard(modifier = Modifier.fillMaxWidth()) {
         SectionTitle(
-            text = "Medie del gruppo",
+            text = "Statistiche del gruppo",
             trailing = {
                 TagPill(
-                    text = "VOTO ${ScoreFormat.score(stats.averageBase)} / ${ScoreFormat.number(config.scoreMax)}",
+                    text = "VOTO ${ScoreFormat.score(stats.averageBase)} / " +
+                        ScoreFormat.number(config.scoreMax * config.categories.size),
                     color = PoorksColors.PinkLight
                 )
             }

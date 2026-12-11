@@ -10,11 +10,12 @@ import kotlin.math.roundToLong
 /**
  * Motore di valutazione v2 (fonte di verità: `.github/skills/rating-engine/SKILL.md`).
  *
- * - **Voto**: media aritmetica dei punteggi delle categorie, ognuno su scala `0..scoreMax`.
- * - **Bonus**: valori fissi sommati DOPO la media; non partecipano mai alla media.
- * - **Totale**: Voto + somma dei bonus assegnati (massimo = `scoreMax` + somma di tutti i bonus).
+ * - **Voto**: somma dei punteggi delle categorie, ognuno su scala `0..scoreMax`.
+ * - **Bonus**: valori fissi sommati DOPO la somma delle categorie.
+ * - **Totale**: Voto + somma dei bonus assegnati
+ *   (massimo = `scoreMax * categorie` + somma di tutti i bonus).
  *
- * Esempio: scala 0–10, categorie 8 e 9, bonus "Iconico" +1 → Voto 8.5, Totale 9.5 / 11.
+ * Esempio: scala 0–10, categorie 8 e 9, bonus "Iconico" +1 → Voto 17, Totale 18 / 21.
  */
 object ScoreEngine {
 
@@ -29,12 +30,12 @@ object ScoreEngine {
         return ((clamped / step).roundToLong() * step).coerceIn(0.0, upperBound)
     }
 
-    /** Voto di una singola valutazione: media delle categorie presenti (0 se assenti). */
+    /** Voto di una singola valutazione: somma delle categorie presenti (0 se assenti). */
     fun baseScore(scores: List<Double>, config: ScoringConfig): Double {
         val values = scores
             .take(config.categories.size)
             .map { it.coerceIn(0.0, config.scoreMax) }
-        return if (values.isEmpty()) 0.0 else values.sum() / values.size
+        return values.sum()
     }
 
     /** Punti bonus: somma dei bonus assegnati, ignorando indici duplicati o non validi. */
@@ -53,7 +54,7 @@ object ScoreEngine {
     fun normalized(total: Double, config: ScoringConfig): Double =
         if (config.maxTotal <= 0.0) 0.0 else (total / config.maxTotal).coerceIn(0.0, 1.0)
 
-    /** Medie di gruppo di un soggetto: Totale medio, media per categoria e frequenza dei bonus. */
+    /** Medie di gruppo di un soggetto: totale medio, media per categoria e frequenza dei bonus. */
     fun subjectStats(ratings: List<Rating>, config: ScoringConfig): SubjectStats {
         if (ratings.isEmpty()) {
             return SubjectStats(

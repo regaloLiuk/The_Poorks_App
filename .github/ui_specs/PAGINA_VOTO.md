@@ -16,7 +16,7 @@ Schermata centrale per assegnare i punteggi a un soggetto, consultarne il breakd
   * Immagine del soggetto e badge tipologia (`FANTASIA` / `REALE`).
   * Nome in evidenza e gruppo di appartenenza.
 * **Sezione Punteggi:**
-  * **Categorie (1–5, definite dal gruppo):** per ognuna nome + slider interattivo (`0` – `scala del gruppo`, passo `0,5` o `1`) con valore numerico a destra. Il **Voto** è la media delle categorie.
+  * **Categorie (1–5, definite dal gruppo):** per ognuna nome + slider interattivo (`0` – `scala del gruppo`, passo `0,5` o `1`) con valore numerico a destra. Il **Voto** è la somma delle categorie.
   * **Bonus (0–3, definiti dal gruppo):** un interruttore per bonus con nome e valore (es. `✨ Iconico (+1)`); i bonus non entrano nella media ma si sommano al Voto.
   * **Totale Calcolato Live:** Pillola in grande evidenza che mostra la somma aggiornata in tempo reale (es. `TOTALE: 9,5 / 11` con `Voto 8,5 / 10` e `Bonus +1`).
 * **Note e Privacy:**

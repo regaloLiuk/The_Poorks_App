@@ -206,7 +206,7 @@ private fun CategoriesCard(state: GroupEditorState, structureLocked: Boolean) {
             trailing = { CounterPill(current = state.categories.size, max = GroupRules.MAX_CATEGORIES, locked = structureLocked) }
         )
         Text(
-            text = "Il voto è la media delle categorie.",
+            text = "Il voto è la somma delle categorie.",
             color = PoorksColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall
         )
@@ -363,17 +363,19 @@ private fun SummaryCard(state: GroupEditorState) {
     BentoCard(modifier = Modifier.fillMaxWidth(), brush = PoorksBrushes.Hero) {
         Text(text = "ANTEPRIMA", color = PoorksColors.Sun, style = MaterialTheme.typography.labelMedium)
         Text(
-            text = "Voto: media di ${state.categories.size} ${if (state.categories.size == 1) "categoria" else "categorie"} " +
+            text = "Voto: somma di ${state.categories.size} " +
+                "${if (state.categories.size == 1) "categoria" else "categorie"} " +
                 "da 0 a ${ScoreFormat.number(state.scoreMax)}",
             color = PoorksColors.TextPrimary,
             style = MaterialTheme.typography.titleMedium
         )
         Text(
             text = if (state.bonuses.isEmpty()) {
-                "Totale massimo: ${ScoreFormat.number(state.scoreMax)}"
+                "Totale massimo: ${ScoreFormat.number(state.scoreMax * state.categories.size)}"
             } else {
-                "Totale massimo: ${ScoreFormat.number(state.scoreMax)} + ${ScoreFormat.number(maxBonus)} di bonus = " +
-                    ScoreFormat.number(state.scoreMax + maxBonus)
+                "Totale massimo: ${ScoreFormat.number(state.scoreMax * state.categories.size)} + " +
+                    "${ScoreFormat.number(maxBonus)} di bonus = " +
+                    ScoreFormat.number(state.scoreMax * state.categories.size + maxBonus)
             },
             color = PoorksColors.TextSecondary,
             style = MaterialTheme.typography.bodyMedium

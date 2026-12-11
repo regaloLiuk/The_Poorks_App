@@ -62,7 +62,7 @@ La Bottom Bar mantiene sempre accessibili le destinazioni principali:
 
 ### Flusso C: Valutazione e Consultazione Note (`Pagina Voto`)
 1. **Modalità `Create` (Solo Admin):** L'Amministratore inserisce Nome, contesto facoltativo e Tipologia (`REALE` / `FANTASIA`) e assegna il proprio voto iniziale sulle categorie del gruppo. Al salvataggio, il soggetto diventa visibile in tempo reale a tutti i membri del gruppo nella sezione *Da Valutare*.
-2. **Modalità `Contribute` (Admin e Valutatori):** L'utente apre un soggetto esistente. Nome, tipologia, categorie e bonus sono bloccati (`read-only` con icona lucchetto). L'utente imposta uno slider per ogni categoria (`0..scoreMax` con il passo del gruppo), attiva/disattiva i bonus, scrive una nota opzionale (max 280 caratteri), sceglie se attivare `Voto Anonimo` e salva. Il totale live è `media delle categorie + bonus assegnati`.
+2. **Modalità `Contribute` (Admin e Valutatori):** L'utente apre un soggetto esistente. Nome, tipologia, categorie e bonus sono bloccati (`read-only` con icona lucchetto). L'utente imposta uno slider per ogni categoria (`0..scoreMax` con il passo del gruppo), attiva/disattiva i bonus, scrive una nota opzionale (max 280 caratteri), sceglie se attivare `Voto Anonimo` e salva. Il totale live è `somma delle categorie + bonus assegnati`.
 3. **Aggiornamento Live:** Il salvataggio esegue un `UPSERT` su Supabase; tramite Realtime, la media nella **Dashboard** e il **Social Notes Wall** si aggiornano istantaneamente per tutti i dispositivi connessi.
 
 ---

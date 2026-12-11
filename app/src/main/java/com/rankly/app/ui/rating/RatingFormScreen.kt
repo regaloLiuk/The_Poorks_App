@@ -78,7 +78,7 @@ private val FlagListSaver = listSaver<SnapshotStateList<Boolean>, Boolean>(
  * - [RatingFormMode.Contribute] (Amministratore e Valutatori): nome, tipologia, categorie e bonus sono in
  *   sola lettura; l'utente modifica solo i propri punteggi, la nota e l'anonimato (upsert del voto).
  *
- * Il totale live segue la formula v2: media delle categorie + somma dei bonus assegnati.
+ * Il totale live segue la formula v2: somma delle categorie + somma dei bonus assegnati.
  */
 @Composable
 fun RatingFormScreen(
@@ -196,7 +196,7 @@ fun RatingFormScreen(
                 }
             }
             item(key = "categories-title") {
-                SectionTitle(text = "Categorie · media su ${ScoreFormat.number(config.scoreMax)}")
+                SectionTitle(text = "Categorie · somma fino a ${ScoreFormat.number(config.scoreMax * config.categories.size)}")
             }
             itemsIndexed(config.categories, key = { index, _ -> "category-$index" }) { index, label ->
                 BentoCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
@@ -211,12 +211,12 @@ fun RatingFormScreen(
             }
             if (config.bonuses.isNotEmpty()) {
                 item(key = "bonus-title") {
-                    SectionTitle(text = "Bonus · si sommano dopo la media")
+                    SectionTitle(text = "Bonus · si sommano dopo la somma")
                 }
                 itemsIndexed(config.bonuses, key = { index, _ -> "bonus-$index" }) { index, bonus ->
                     ToggleRow(
                         title = "${bonus.name} (${ScoreFormat.signed(bonus.value)})",
-                        subtitle = "Punto bonus: non entra nella media del voto.",
+                        subtitle = "Punto bonus: si aggiunge alla somma delle categorie.",
                         leading = "✨",
                         checked = index in awardedIndices,
                         onCheckedChange = { setAwarded(index, it) }
@@ -274,7 +274,7 @@ fun RatingFormScreen(
     }
 }
 
-/** Pillola del totale live: Totale = Voto (media) + Bonus, con barra rispetto al massimo. */
+/** Pillola del totale live: Totale = Somma categorie + Bonus, con barra rispetto al massimo. */
 @Composable
 private fun TotalCard(total: Double, base: Double, bonusPoints: Double, config: ScoringConfig) {
     BentoCard(
@@ -305,7 +305,10 @@ private fun TotalCard(total: Double, base: Double, bonusPoints: Double, config: 
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatChip(label = "Voto", value = "${ScoreFormat.score(base)} / ${ScoreFormat.number(config.scoreMax)}")
+                    StatChip(
+                        label = "Voto",
+                        value = "${ScoreFormat.score(base)} / ${ScoreFormat.number(config.scoreMax * config.categories.size)}"
+                    )
                     if (config.bonuses.isNotEmpty()) {
                         StatChip(label = "Bonus", value = ScoreFormat.signed(bonusPoints), valueColor = PoorksColors.Sun)
                     }

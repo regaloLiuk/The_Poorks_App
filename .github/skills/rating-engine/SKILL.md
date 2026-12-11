@@ -1,6 +1,6 @@
 ---
 name: rating-engine
-description: Regole matematiche, modelli di dominio e regole di anonimato del motore di valutazione (media delle categorie + bonus).
+description: Regole matematiche, modelli di dominio e regole di anonimato del motore di valutazione (somma delle categorie + bonus).
 ---
 
 # Skill: Motore di Valutazione e Logica di Dominio
@@ -19,15 +19,15 @@ Scelta dall'Amministratore alla creazione (`FriendGroup` / tabella `groups`):
 Ogni singola valutazione (`Rating`) contiene `scores` (allineati per indice alle categorie) e `awardedBonuses` (indici dei bonus assegnati):
 
 ```kotlin
-// Voto: media delle categorie (i bonus NON fanno media)
-val base = scores.map { it.coerceIn(0.0, scoreMax) }.average()
-// Bonus: sommati dopo la media, indici duplicati o non validi ignorati
+// Voto: somma delle categorie
+val base = scores.map { it.coerceIn(0.0, scoreMax) }.sum()
+// Bonus: sommati dopo la somma, indici duplicati o non validi ignorati
 val bonus = awardedBonuses.toSet().filter { it in bonuses.indices }.sumOf { bonuses[it].value }
 // Totale
-val total = base + bonus            // massimo = scoreMax + somma di tutti i bonus
+val total = base + bonus            // massimo = scoreMax * categorie.size + somma di tutti i bonus
 ```
 
-Esempio: scala 0–10, Recitazione 8 e Carisma 9, bonus "Iconico" +1 → **Voto 8,5**, **Totale 9,5 / 11**.
+Esempio: scala 0–10, Recitazione 8 e Carisma 9, bonus "Iconico" +1 → **Voto 17**, **Totale 18 / 21**.
 Gli slider arrotondano al passo con `ScoreEngine.snap` (arrotondamento "half up", mai troncamento).
 
 ## 3. Aggregazione nelle Classifiche di Gruppo

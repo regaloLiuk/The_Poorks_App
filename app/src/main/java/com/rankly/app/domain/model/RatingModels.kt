@@ -15,7 +15,7 @@ enum class SubjectType {
 /**
  * Bonus configurato dall'Amministratore del gruppo (es. "Iconico" +1).
  *
- * Il valore viene sommato DOPO la media delle categorie e non partecipa mai alla media.
+ * Il valore viene sommato DOPO la somma delle categorie.
  * [value] non ha un valore di default così da essere sempre serializzato nel JSON del gruppo.
  */
 @Serializable
@@ -28,7 +28,7 @@ data class BonusDefinition(
  * Configurazione del motore di voto di un gruppo (vedi skill `rating-engine`).
  *
  * @property categories nomi delle categorie votate (1..5), ognuna su scala 0..[scoreMax].
- * @property bonuses bonus assegnabili (0..3), sommati dopo la media delle categorie.
+ * @property bonuses bonus assegnabili (0..3), sommati dopo la somma delle categorie.
  * @property scoreMax valore massimo di ogni categoria.
  * @property scoreStep passo degli slider (0.5 oppure 1).
  */
@@ -38,13 +38,13 @@ data class ScoringConfig(
     val scoreMax: Double,
     val scoreStep: Double
 ) {
-    /** Somma di tutti i bonus: è il massimo che si può aggiungere al voto medio. */
+    /** Somma di tutti i bonus: è il massimo che si può aggiungere al voto base. */
     val maxBonusPoints: Double
         get() = bonuses.sumOf { it.value.coerceAtLeast(0.0) }
 
-    /** Totale massimo raggiungibile: voto pieno + tutti i bonus. */
+    /** Totale massimo raggiungibile: somma delle categorie al massimo + tutti i bonus. */
     val maxTotal: Double
-        get() = scoreMax + maxBonusPoints
+        get() = scoreMax * categories.size + maxBonusPoints
 }
 
 /**
@@ -168,7 +168,7 @@ data class GroupDraft(
 /**
  * Statistiche aggregate di un soggetto (medie aritmetiche sui voti del gruppo).
  *
- * @property averageBase media dei voti (media delle categorie di ciascun voto).
+ * @property averageBase media dei voti base (somma delle categorie di ciascun voto).
  * @property averageBonus media dei punti bonus per voto.
  * @property averageTotal media dei totali = [averageBase] + [averageBonus].
  * @property categoryAverages media di ogni categoria, allineata alle categorie del gruppo.

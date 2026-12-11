@@ -268,7 +268,7 @@ private fun VotingRulesCard(group: FriendGroup, locked: Boolean) {
             }
         )
         Text(
-            text = "Categorie (il voto è la loro media)",
+            text = "Categorie (il voto è la loro somma)",
             color = PoorksColors.TextSecondary,
             style = MaterialTheme.typography.labelLarge
         )
@@ -283,7 +283,7 @@ private fun VotingRulesCard(group: FriendGroup, locked: Boolean) {
             style = MaterialTheme.typography.titleSmall
         )
         Text(
-            text = "Bonus (si sommano dopo la media)",
+            text = "Bonus (si sommano dopo la somma)",
             color = PoorksColors.TextSecondary,
             style = MaterialTheme.typography.labelLarge
         )

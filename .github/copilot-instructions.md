@@ -13,7 +13,7 @@ Sei un Senior Android Engineer specializzato in Kotlin nativo, Jetpack Compose e
 2. **Ruoli nel Gruppo:**
    * **Amministratore (`created_by_device_id == localDeviceId`):** Può creare nuovi soggetti da valutare nel gruppo, modificare le impostazioni del gruppo e votare.
    * **Valutatore:** Può votare e commentare i soggetti proposti dall'Amministratore e visualizzare le info del gruppo in sola lettura.
-3. **Formula Punteggio:** `voto = media delle categorie` (1–5 categorie su scala `0..scoreMax` scelta dal gruppo) e `totale = voto + somma dei bonus assegnati` (0–3 bonus con valore configurabile, che **non** entrano nella media). Usa sempre `domain/ScoreEngine` (vedi skill `rating-engine`).
+3. **Formula Punteggio:** `voto = somma delle categorie` (1–5 categorie su scala `0..scoreMax` scelta dal gruppo) e `totale = voto + somma dei bonus assegnati` (0–3 bonus con valore configurabile). Usa sempre `domain/ScoreEngine` (vedi skill `rating-engine`).
 4. **Immutabilità Etichette:** Categorie e bonus sono definiti a livello di gruppo. Quando un utente vota un `SubjectInstance` già esistente (`RatingFormMode.Contribute`), nome, tipologia, categorie e bonus sono in sola lettura (`enabled = false`). Dopo il primo voto del gruppo l'Amministratore può solo rinominare categorie e bonus, non cambiarne numero, scala o valori.
 5. **Anonimato:** Se `is_anonymous == true`, la UI nella bacheca note deve mostrare `"Utente Anonimo"` e un avatar generico, pur salvando `device_id` su database per consentire all'autore l'aggiornamento del proprio voto.
 6. **Struttura Schermate:** Rispetta le specifiche in `.github/ui_specs/` per *Dashboard*, *Da Valutare*, *Pagina Voto*, *Gruppo Voto* e *Profilo*. Non implementare classifiche globali pubbliche.

@@ -37,7 +37,7 @@ Configurazione scelta dall'Amministratore alla creazione del gruppo:
 $$\text{Voto} = \frac{\sum_{c=1}^{C} \text{Categoria}_c}{C} \qquad \text{Totale} = \text{Voto} + \sum \text{Bonus assegnati}$$
 
 I bonus **non fanno media** con il voto: si sommano dopo. Esempio con scala 0–10: Recitazione 8, Carisma 9, "Iconico" +1 → Voto 8,5 e Totale 9,5 su 11.
-Nelle classifiche di gruppo il punteggio di un soggetto è la **media aritmetica dei Totali** dei membri; la UI mostra anche il voto medio, la media di ogni categoria e la percentuale di ciascun bonus. Il calcolo è in `domain/ScoreEngine.kt` (testato con JUnit).
+Nelle classifiche di gruppo il punteggio di un soggetto è la **media aritmetica dei Totali** dei membri; la UI mostra anche la media del voto base, la media di ogni categoria e la percentuale di ciascun bonus. Il voto base è la somma delle categorie. Il calcolo è in `domain/ScoreEngine.kt` (testato con JUnit).
 
 ### C. Coerenza delle Categorie nei Gruppi (Immutabilità)
 * **Categorie e bonus vivono nel gruppo:** tutti i soggetti del gruppo usano le stesse etichette, quindi le medie sono sempre omogenee.
