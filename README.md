@@ -4,6 +4,22 @@
 
 **The Poorks App** (nome in codice *Rankly*, package `com.rankly.app`) è un'applicazione Android nativa che trasforma le discussioni tra amici su serie TV, film, cultura pop e persone reali in classifiche dinamiche e condivise. Niente registrazioni né password: crei un gruppo, condividi il codice invito e inizi subito a votare.
 
+## PWA per iPhone e browser
+
+La versione web installabile è disponibile nella cartella [`pwa/`](pwa/) e viene pubblicata automaticamente su GitHub Pages all'indirizzo:
+
+```text
+https://regaloLiuk.github.io/The_Poorks_App/
+```
+
+Su iPhone apri l'indirizzo in Safari, premi **Condividi** e scegli **Aggiungi alla schermata Home**. La PWA usa lo stesso progetto Supabase dell'app Android: gruppi, soggetti, votazioni e note sono condivisi. L'identità resta locale al browser, quindi Android e iPhone dello stesso utente vengono trattati come dispositivi diversi.
+
+Per configurare la distribuzione:
+
+1. In **Settings → Pages** scegli **GitHub Actions** come origine.
+2. In **Settings → Secrets and variables → Actions → Variables** configura `SUPABASE_URL` e `SUPABASE_ANON_KEY`.
+3. Esegui il workflow **Deploy PWA to GitHub Pages** oppure effettua un push su `main`.
+
 ---
 
 ## Scarica l'APK

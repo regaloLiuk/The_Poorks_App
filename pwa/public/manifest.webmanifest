@@ -1,0 +1,19 @@
+{
+  "name": "The Poorks App",
+  "short_name": "Poorks",
+  "description": "Valutazioni condivise con il tuo gruppo.",
+  "start_url": "/The_Poorks_App/",
+  "scope": "/The_Poorks_App/",
+  "display": "standalone",
+  "background_color": "#040D2E",
+  "theme_color": "#071949",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/The_Poorks_App/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
