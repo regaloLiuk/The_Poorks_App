@@ -199,7 +199,171 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     public.subject_instances,
     public.ratings,
     public.group_members
-TO anon;
+TO anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- 5d. Row Level Security
+-- ---------------------------------------------------------------------
+-- Le sessioni anonime Supabase usano il ruolo authenticated. Le funzioni
+-- SECURITY DEFINER evitano ricorsioni quando una policy di group_members
+-- deve verificare l'appartenenza dell'utente allo stesso gruppo.
+CREATE OR REPLACE FUNCTION public.is_group_member(p_group_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT auth.uid() IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+           FROM public.group_members
+           WHERE group_id = p_group_id
+             AND device_id = auth.uid()::TEXT
+       );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_group_admin(p_group_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT auth.uid() IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+           FROM public.groups
+           WHERE id = p_group_id
+             AND created_by_device_id = auth.uid()::TEXT
+       );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_subject_member(p_subject_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.subject_instances
+        WHERE id = p_subject_id
+          AND public.is_group_member(group_id)
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_group_member(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_group_admin(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_subject_member(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_group_member(UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.is_group_admin(UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.is_subject_member(UUID) TO anon, authenticated;
+
+ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.subject_instances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ratings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS groups_select_member ON public.groups;
+CREATE POLICY groups_select_member ON public.groups
+    FOR SELECT
+    USING (public.is_group_member(id));
+
+DROP POLICY IF EXISTS groups_insert_owner ON public.groups;
+CREATE POLICY groups_insert_owner ON public.groups
+    FOR INSERT
+    WITH CHECK (created_by_device_id = auth.uid()::TEXT);
+
+DROP POLICY IF EXISTS groups_update_admin ON public.groups;
+CREATE POLICY groups_update_admin ON public.groups
+    FOR UPDATE
+    USING (public.is_group_admin(id))
+    WITH CHECK (public.is_group_admin(id));
+
+DROP POLICY IF EXISTS groups_delete_admin ON public.groups;
+CREATE POLICY groups_delete_admin ON public.groups
+    FOR DELETE
+    USING (public.is_group_admin(id));
+
+DROP POLICY IF EXISTS members_select_group ON public.group_members;
+CREATE POLICY members_select_group ON public.group_members
+    FOR SELECT
+    USING (public.is_group_member(group_id));
+
+DROP POLICY IF EXISTS members_insert_self ON public.group_members;
+CREATE POLICY members_insert_self ON public.group_members
+    FOR INSERT
+    WITH CHECK (device_id = auth.uid()::TEXT);
+
+DROP POLICY IF EXISTS members_update_self ON public.group_members;
+CREATE POLICY members_update_self ON public.group_members
+    FOR UPDATE
+    USING (device_id = auth.uid()::TEXT)
+    WITH CHECK (device_id = auth.uid()::TEXT);
+
+DROP POLICY IF EXISTS members_delete_self ON public.group_members;
+CREATE POLICY members_delete_self ON public.group_members
+    FOR DELETE
+    USING (device_id = auth.uid()::TEXT);
+
+DROP POLICY IF EXISTS subjects_select_member ON public.subject_instances;
+CREATE POLICY subjects_select_member ON public.subject_instances
+    FOR SELECT
+    USING (public.is_group_member(group_id));
+
+DROP POLICY IF EXISTS subjects_insert_admin ON public.subject_instances;
+CREATE POLICY subjects_insert_admin ON public.subject_instances
+    FOR INSERT
+    WITH CHECK (
+        created_by_device_id = auth.uid()::TEXT
+        AND public.is_group_admin(group_id)
+    );
+
+DROP POLICY IF EXISTS subjects_update_admin ON public.subject_instances;
+CREATE POLICY subjects_update_admin ON public.subject_instances
+    FOR UPDATE
+    USING (public.is_group_admin(group_id))
+    WITH CHECK (public.is_group_admin(group_id));
+
+DROP POLICY IF EXISTS subjects_delete_admin ON public.subject_instances;
+CREATE POLICY subjects_delete_admin ON public.subject_instances
+    FOR DELETE
+    USING (public.is_group_admin(group_id));
+
+DROP POLICY IF EXISTS ratings_select_member ON public.ratings;
+CREATE POLICY ratings_select_member ON public.ratings
+    FOR SELECT
+    USING (public.is_subject_member(subject_instance_id));
+
+DROP POLICY IF EXISTS ratings_insert_self ON public.ratings;
+CREATE POLICY ratings_insert_self ON public.ratings
+    FOR INSERT
+    WITH CHECK (
+        device_id = auth.uid()::TEXT
+        AND public.is_subject_member(subject_instance_id)
+    );
+
+DROP POLICY IF EXISTS ratings_update_self ON public.ratings;
+CREATE POLICY ratings_update_self ON public.ratings
+    FOR UPDATE
+    USING (
+        device_id = auth.uid()::TEXT
+        AND public.is_subject_member(subject_instance_id)
+    )
+    WITH CHECK (
+        device_id = auth.uid()::TEXT
+        AND public.is_subject_member(subject_instance_id)
+    );
+
+DROP POLICY IF EXISTS ratings_delete_self ON public.ratings;
+CREATE POLICY ratings_delete_self ON public.ratings
+    FOR DELETE
+    USING (
+        device_id = auth.uid()::TEXT
+        AND public.is_subject_member(subject_instance_id)
+    );
 
 -- ---------------------------------------------------------------------
 -- 5c. Ingresso tramite codice invito
@@ -265,7 +429,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.join_group_by_invite_code(VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.join_group_by_invite_code(VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR) TO anon;
+GRANT EXECUTE ON FUNCTION public.join_group_by_invite_code(VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR) TO anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 6. Realtime: pubblica le modifiche delle tabelle usate dall'app.
@@ -292,6 +456,7 @@ END $$;
 NOTIFY pgrst, 'reload schema';
 
 -- ---------------------------------------------------------------------
--- Nota sicurezza: l'architettura zero-login usa la chiave anon. Prima di
--- un rilascio pubblico definire policy RLS adeguate all'installazione.
+-- Nota sicurezza: le policy RLS sopra consentono ai membri di leggere i dati
+-- del proprio gruppo, agli amministratori di gestire gruppo/soggetti e a ogni
+-- utente autenticato di modificare solo i propri membri/voti.
 -- ---------------------------------------------------------------------
