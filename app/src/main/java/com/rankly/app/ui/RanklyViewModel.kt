@@ -755,7 +755,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
 private class UserFacingException(message: String) : Exception(message)
 
 private val SCHEMA_ERROR_HINTS =
-    listOf("schema cache", "does not exist", "awarded_bonuses", "score_max", "column")
+    listOf("schema cache", "does not exist", "pgrst200", "pgrst202", "pgrst204", "42703", "42p01")
 private val DATABASE_PERMISSION_ERROR_HINTS = listOf("42501", "permission denied")
 private val ANONYMOUS_AUTH_ERROR_HINTS = listOf("anonymous sign-ins are disabled", "anonymous sign-in is disabled")
 
@@ -773,8 +773,23 @@ internal fun Throwable.toUserMessage(fallback: String): String {
     if (DATABASE_PERMISSION_ERROR_HINTS.any { details.contains(it, ignoreCase = true) }) {
         return "Permessi Supabase non configurati: esegui lo script supabase/schema.sql."
     }
-    if (SCHEMA_ERROR_HINTS.any { details.contains(it, ignoreCase = true) }) {
-        return "Il database Supabase non è aggiornato: esegui lo script supabase/schema.sql."
+    val mentionsMissingScoringColumn =
+        listOf("awarded_bonuses", "score_max").any { details.contains(it, ignoreCase = true) } &&
+            details.contains("column", ignoreCase = true) &&
+            (details.contains("missing", ignoreCase = true) ||
+                details.contains("not found", ignoreCase = true) ||
+                details.contains("does not exist", ignoreCase = true))
+    if (SCHEMA_ERROR_HINTS.any { details.contains(it, ignoreCase = true) } || mentionsMissingScoringColumn) {
+        val diagnostic = chain.mapNotNull { it.message }
+            .firstOrNull { message ->
+                SCHEMA_ERROR_HINTS.any { message.contains(it, ignoreCase = true) } ||
+                    (mentionsMissingScoringColumn && message.contains("column", ignoreCase = true))
+            }
+            ?.replace(Regex("\\s+"), " ")
+            ?.take(180)
+        val nextStep =
+            "Schema Supabase non disponibile: verifica che l'app usi il progetto in cui hai eseguito supabase/schema.sql e che la cache PostgREST sia aggiornata."
+        return diagnostic?.let { "$nextStep Dettaglio: $it" } ?: nextStep
     }
     return message?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()?.take(160) ?: fallback
 }
