@@ -103,7 +103,7 @@ The_Poorks_App/
 1. **Configura Supabase:**
    * Crea un progetto su [Supabase](https://supabase.com).
    * In **Authentication → Providers** abilita **Anonymous Sign-ins**. Rankly usa una sessione anonima verificata da Supabase per identificare il dispositivo senza account o password.
-   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app.
+   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app. Rieseguilo anche dopo aggiornamenti alle policy. Se compare `new row violates row-level security policy for table subject_instances`, controlla che la policy `subjects_insert_admin` sia aggiornata e che l'ID dispositivo del Profilo coincida con `created_by_device_id` del gruppo: la policy richiede entrambe le condizioni.
    * Lo script configura RLS per consentire ai membri di leggere il proprio gruppo, agli amministratori di gestire gruppo e soggetti e a ogni utente anonimo autenticato di modificare solo i propri membri e voti.
 2. **Configura le chiavi:**
    * Copia `local.properties.example` in `local.properties` nella root del progetto e inserisci i valori del tuo progetto:
@@ -118,7 +118,7 @@ The_Poorks_App/
 
 ## Deploy Automatico su GitHub
 
-Il workflow [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) esegue test e build su ogni pull request e aggiorna automaticamente la release `latest` ad ogni push su `main`.
+Il workflow [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) esegue test e build su ogni pull request e aggiorna automaticamente la release `latest` ad ogni push su `main`. L'avvio manuale aggiorna la release solo se il workflow viene eseguito sul branch `main`.
 
 1. Nel repository GitHub apri **Settings → Secrets and variables → Actions**.
 2. In **Variables** (oppure in **Secrets**) crea:
