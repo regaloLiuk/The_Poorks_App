@@ -52,6 +52,7 @@ Il link punta sempre alla build più recente pubblicata automaticamente da GitHu
   3. **`+` centrale:** l'Amministratore propone un soggetto; il Valutatore apre il primo soggetto da votare.
   4. **Gruppo:** codice invito copiabile/condivisibile, regole di voto, membri, partecipazione anonima, gestione (Admin).
   5. **Profilo:** nickname, avatar, ID dispositivo, statistiche e "I miei voti" (inclusi quelli anonimi).
+* **Recupero dispositivo:** codice segreto monouso, mostrato una sola volta e conservato solo come hash su Supabase; dopo il ripristino viene generato un nuovo codice.
 * **Pagina Voto & Social Notes Wall:** slider per ogni categoria, bonus, totale live, nota (max 280 caratteri), voto anonimo e bacheca note del gruppo.
 * **Aggiornamenti in tempo reale** tramite Supabase Realtime.
 
@@ -103,8 +104,9 @@ The_Poorks_App/
 1. **Configura Supabase:**
    * Crea un progetto su [Supabase](https://supabase.com).
    * In **Authentication → Providers** abilita **Anonymous Sign-ins**. Rankly usa una sessione anonima verificata da Supabase per identificare il dispositivo senza account o password.
-   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app. Rieseguilo anche dopo aggiornamenti alle policy. Se compare `new row violates row-level security policy for table subject_instances`, controlla che la policy `subjects_insert_admin` sia aggiornata e che l'ID dispositivo del Profilo coincida con `created_by_device_id` del gruppo: la policy richiede entrambe le condizioni.
+   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members` e quelle interne per il recupero, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app. Rieseguilo anche dopo aggiornamenti alle policy. Se compare `new row violates row-level security policy for table subject_instances`, controlla che la policy `subjects_insert_admin` sia aggiornata e che l'ID dispositivo del Profilo coincida con `created_by_device_id` del gruppo: la policy richiede entrambe le condizioni.
    * Lo script configura RLS per consentire ai membri di leggere il proprio gruppo, agli amministratori di gestire gruppo e soggetti e a ogni utente anonimo autenticato di modificare solo i propri membri e voti.
+   * Prima di reinstallare l'app, apri **Profilo → Recupero dispositivo → Genera o rinnova codice** e salvalo fuori dal telefono. Dopo la reinstallazione, scegli **Ho un codice di recupero** nella schermata iniziale e salva il nuovo codice mostrato. Il codice precedente diventa inutilizzabile; senza un codice salvato non è possibile ricostruire l'identità cancellata dal dispositivo.
 2. **Configura le chiavi:**
    * Copia `local.properties.example` in `local.properties` nella root del progetto e inserisci i valori del tuo progetto:
      ```properties

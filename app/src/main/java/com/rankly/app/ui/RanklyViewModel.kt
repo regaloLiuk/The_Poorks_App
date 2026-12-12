@@ -4,9 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rankly.app.data.local.UserPreferencesManager
+import com.rankly.app.data.remote.DeviceIdentityRepository
 import com.rankly.app.data.remote.GroupRepository
 import com.rankly.app.data.remote.RatingRepository
 import com.rankly.app.data.remote.SupabaseClientProvider
+import com.rankly.app.domain.DeviceRecoveryCode
 import com.rankly.app.domain.GroupRules
 import com.rankly.app.domain.MemberResolver
 import com.rankly.app.domain.ScoreEngine
@@ -100,6 +102,8 @@ enum class UserAction {
     CREATE_SUBJECT,
     SUBMIT_RATING,
     DELETE_SUBJECT,
+    CREATE_RECOVERY_CODE,
+    RESTORE_DEVICE,
     UPDATE_PROFILE,
     UPDATE_MEMBERSHIP
 }
@@ -129,6 +133,7 @@ data class RanklyUiState(
     val realtimeError: String? = null,
     val runningAction: UserAction? = null,
     val outcome: OperationOutcome? = null,
+    val recoveryCode: String? = null,
     val deviceId: String = "",
     val nickname: String = "",
     val avatar: String = "",
@@ -161,6 +166,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     private val preferences = UserPreferencesManager(application)
     private val groupRepository = GroupRepository()
     private val ratingRepository = RatingRepository()
+    private val identityRepository = DeviceIdentityRepository()
     private val random = SecureRandom()
 
     private val mutableState = MutableStateFlow(RanklyUiState())
@@ -190,6 +196,10 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     /** Da chiamare dopo aver mostrato l'esito di un'operazione (snackbar/navigazione). */
     fun consumeOutcome() {
         mutableState.update { it.copy(outcome = null) }
+    }
+
+    fun consumeRecoveryCode() {
+        mutableState.update { it.copy(recoveryCode = null) }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -309,14 +319,16 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         input: RatingInput
     ) = runAction(UserAction.CREATE_SUBJECT) {
         val group = requireGroup(groupId)
-        requireAdmin(group, "Solo l'Amministratore del gruppo può proporre nuovi soggetti.")
+        val deviceId = requireAdmin(
+            group,
+            "Solo l'Amministratore del gruppo può proporre nuovi soggetti."
+        )
         val cleanName = name.trim()
         if (cleanName.isEmpty()) throw UserFacingException("Inserisci il nome del soggetto.")
         if (cleanName.length > GroupRules.MAX_SUBJECT_NAME_LENGTH) {
             throw UserFacingException("Il nome può avere al massimo ${GroupRules.MAX_SUBJECT_NAME_LENGTH} caratteri.")
         }
         validateInput(input, group)
-        val deviceId = authenticatedDeviceId()
         val subject = ratingRepository.createSubject(
             SubjectInsert(
                 groupId = groupId,
@@ -386,6 +398,61 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             "Avatar salvato sul dispositivo, ma non in tutti i gruppi: riprova più tardi."
         }
+    }
+
+    fun createRecoveryCode() = runAction(UserAction.CREATE_RECOVERY_CODE) {
+        authenticatedDeviceId()
+        val code = DeviceRecoveryCode.generate()
+        identityRepository.registerRecoveryCode(
+            checkNotNull(DeviceRecoveryCode.hash(code)) { "Impossibile generare il codice di recupero." }
+        )
+        mutableState.update { it.copy(recoveryCode = code) }
+        "Codice di recupero generato. Salvalo: non verrà conservato nell'app."
+    }
+
+    fun restoreDevice(code: String) = runAction(UserAction.RESTORE_DEVICE) {
+        val codeHash = DeviceRecoveryCode.hash(code)
+            ?: throw UserFacingException("Il codice di recupero non è valido.")
+        SupabaseClientProvider.requireAuthenticatedDeviceId(allowAnonymousSignIn = true)
+        val deviceId = try {
+            identityRepository.restoreDeviceIdentity(codeHash)
+        } catch (exception: Exception) {
+            val details = generateSequence<Throwable>(exception) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" ")
+            if (details.contains("Codice di recupero non valido o già utilizzato", ignoreCase = true)) {
+                throw UserFacingException("Codice di recupero non valido o già utilizzato. Controlla il codice e riprova.")
+            }
+            throw exception
+        }
+        preferences.setDeviceId(deviceId)
+
+        val groups = groupRepository.groupsForDevice(deviceId)
+        val inviteCodes = groups.mapNotNull { it.inviteCode }.distinct()
+        preferences.replaceGroupCodes(inviteCodes)
+        val selectedCode = inviteCodes.firstOrNull()
+        if (selectedCode != null) {
+            preferences.setSelectedGroupCode(selectedCode)
+        } else {
+            preferences.clearSelectedGroupCode()
+        }
+        mutableState.update {
+            it.copy(
+                deviceId = deviceId,
+                savedGroupCodes = inviteCodes,
+                selectedGroupCode = selectedCode,
+                groups = groups,
+                boards = emptyMap(),
+                personalVotes = emptyList()
+            )
+        }
+
+        val replacementCode = DeviceRecoveryCode.generate()
+        identityRepository.registerRecoveryCode(
+            checkNotNull(DeviceRecoveryCode.hash(replacementCode))
+        )
+        mutableState.update { it.copy(recoveryCode = replacementCode) }
+        "Dispositivo ripristinato. Salva il nuovo codice di recupero."
     }
 
     // ---------------------------------------------------------------------------------------
@@ -658,8 +725,10 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.value.groups.firstOrNull { it.id == groupId }
             ?: throw UserFacingException("Gruppo non trovato: aggiorna e riprova.")
 
-    private suspend fun requireAdmin(group: FriendGroup, message: String) {
-        if (!group.isAdmin(authenticatedDeviceId())) throw UserFacingException(message)
+    private suspend fun requireAdmin(group: FriendGroup, message: String): String {
+        val deviceId = authenticatedDeviceId()
+        if (!group.isAdmin(deviceId)) throw UserFacingException(message)
+        return deviceId
     }
 
     private suspend fun rememberJoinedGroup(group: FriendGroup) {
@@ -708,10 +777,15 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    /** Usa l'identità verificata da Supabase come device_id e la salva anche nel DataStore locale. */
+    /** Verifica l'identità Supabase salvata; la registra solo al primo accesso del dispositivo. */
     private suspend fun authenticatedDeviceId(): String {
-        val deviceId = SupabaseClientProvider.requireAuthenticatedDeviceId()
-        preferences.setDeviceId(deviceId)
+        val savedDeviceId = preferences.getDeviceId()
+        SupabaseClientProvider.requireAuthenticatedDeviceId(
+            allowAnonymousSignIn = savedDeviceId == null
+        )
+        val authenticatedId = identityRepository.currentDeviceId()
+        val deviceId = requireSameDeviceIdentity(savedDeviceId, authenticatedId)
+        if (savedDeviceId == null) preferences.setDeviceId(deviceId)
         return deviceId
     }
 
@@ -753,6 +827,16 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
 
 /** Errore di validazione con messaggio già pronto per l'utente. */
 private class UserFacingException(message: String) : Exception(message)
+
+internal fun requireSameDeviceIdentity(savedDeviceId: String?, authenticatedDeviceId: String): String {
+    if (savedDeviceId != null && savedDeviceId != authenticatedDeviceId) {
+        throw IllegalStateException(
+            "L'identità Supabase attiva non coincide con quella salvata sul dispositivo. " +
+                "Accesso bloccato per evitare una nuova identità."
+        )
+    }
+    return authenticatedDeviceId
+}
 
 private val SCHEMA_ERROR_HINTS =
     listOf("schema cache", "does not exist", "pgrst200", "pgrst202", "pgrst204", "42703", "42p01")

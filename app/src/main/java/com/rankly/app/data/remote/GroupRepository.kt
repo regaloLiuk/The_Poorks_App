@@ -57,6 +57,18 @@ class GroupRepository {
             .decodeList()
     }
 
+    /** Recupera i gruppi associati all'identità ripristinata, inclusi quelli amministrati. */
+    suspend fun groupsForDevice(deviceId: String): List<FriendGroup> {
+        val memberships = client.from(MEMBERS)
+            .select { filter { eq("device_id", deviceId) } }
+            .decodeList<GroupMembership>()
+        val joinedGroups = findByIds(memberships.map { it.groupId })
+        val ownedGroups = client.from(GROUPS)
+            .select { filter { eq("created_by_device_id", deviceId) } }
+            .decodeList<FriendGroup>()
+        return (joinedGroups + ownedGroups).distinctBy { it.id }
+    }
+
     suspend fun create(insert: GroupInsert): FriendGroup =
         client.from(GROUPS)
             .insert(insert) { select() }

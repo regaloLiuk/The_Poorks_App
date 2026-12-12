@@ -41,6 +41,7 @@ import com.rankly.app.ui.components.BentoCard
 import com.rankly.app.ui.components.BottomActionBar
 import com.rankly.app.ui.components.BrandLogo
 import com.rankly.app.ui.components.ChoicePill
+import com.rankly.app.ui.components.DeviceRecoveryPanel
 import com.rankly.app.ui.components.GhostButton
 import com.rankly.app.ui.components.GradientButton
 import com.rankly.app.ui.components.PoorksAvatar
@@ -69,7 +70,10 @@ fun GroupSetupScreen(
     onAvatarPicked: (String) -> Unit,
     onCreate: (draft: GroupDraft, nickname: String) -> Unit,
     onJoin: (code: String, nickname: String, anonymous: Boolean) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    isRecoverySubmitting: Boolean = false,
+    onCreateRecoveryCode: () -> Unit = {},
+    onRestoreDevice: (String) -> Unit = {}
 ) {
     var createMode by rememberSaveable { mutableStateOf(true) }
     var nicknameText by rememberSaveable { mutableStateOf(nickname) }
@@ -123,6 +127,14 @@ fun GroupSetupScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (onBack == null) WelcomeHero()
+
+            if (onBack == null) {
+                DeviceRecoveryPanel(
+                    isSubmitting = isRecoverySubmitting,
+                    onCreateCode = onCreateRecoveryCode,
+                    onRestore = onRestoreDevice
+                )
+            }
 
             BentoCard(modifier = Modifier.fillMaxWidth()) {
                 SectionTitle(text = "Il tuo profilo")

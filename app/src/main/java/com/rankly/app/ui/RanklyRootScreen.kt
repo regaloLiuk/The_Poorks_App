@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rankly.app.domain.model.RatingFormMode
 import com.rankly.app.ui.components.BannerTone
 import com.rankly.app.ui.components.BrandLogo
+import com.rankly.app.ui.components.DeviceRecoveryCodeDialog
 import com.rankly.app.ui.components.ErrorState
 import com.rankly.app.ui.components.InlineBanner
 import com.rankly.app.ui.components.LoadingState
@@ -119,6 +120,11 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                     selectedTabIndex = MainTab.Dashboard.ordinal
                 }
                 UserAction.DELETE_SUBJECT -> removeRoutes { it is Route.Detail || it is Route.Rate }
+                UserAction.CREATE_RECOVERY_CODE -> Unit
+                UserAction.RESTORE_DEVICE -> {
+                    removeRoutes { true }
+                    selectedTabIndex = MainTab.Dashboard.ordinal
+                }
                 UserAction.UPDATE_PROFILE, UserAction.UPDATE_MEMBERSHIP -> Unit
             }
         }
@@ -156,7 +162,10 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                 onAvatarPicked = viewModel::saveAvatar,
                 onCreate = viewModel::createGroup,
                 onJoin = viewModel::joinGroup,
-                onMessage = showMessage
+                onMessage = showMessage,
+                isRecoverySubmitting = state.isSubmitting,
+                onCreateRecoveryCode = viewModel::createRecoveryCode,
+                onRestoreDevice = viewModel::restoreDevice
             )
             !state.hasLoadedOnce && state.loadError != null -> ErrorState(
                 title = "Impossibile caricare i gruppi",
@@ -267,12 +276,23 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                                 onAvatarPicked = viewModel::saveAvatar,
                                 onCreate = viewModel::createGroup,
                                 onJoin = viewModel::joinGroup,
-                                onMessage = showMessage
+                                onMessage = showMessage,
+                                isRecoverySubmitting = state.isSubmitting,
+                                onCreateRecoveryCode = viewModel::createRecoveryCode,
+                                onRestoreDevice = viewModel::restoreDevice
                             )
                         }
                     }
                 }
             }
+        }
+
+        state.recoveryCode?.let { code ->
+            DeviceRecoveryCodeDialog(
+                code = code,
+                onDismiss = viewModel::consumeRecoveryCode,
+                onMessage = showMessage
+            )
         }
 
         SnackbarHost(
@@ -386,7 +406,9 @@ private fun MainApp(
                             onOpenVote = { navigate(Route.Detail(it)) },
                             onAddGroup = { navigate(Route.AddGroup) },
                             onRefresh = viewModel::refresh,
-                            onMessage = showMessage
+                            onMessage = showMessage,
+                            onCreateRecoveryCode = viewModel::createRecoveryCode,
+                            onRestoreDevice = viewModel::restoreDevice
                         )
                     }
                 }

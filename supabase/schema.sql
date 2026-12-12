@@ -179,6 +179,36 @@ INSERT INTO public.group_members (group_id, device_id)
 SELECT g.id, g.created_by_device_id FROM public.groups g
 ON CONFLICT (group_id, device_id) DO NOTHING;
 
+-- Identità Supabase collegate all'ID stabile e codici di recupero monouso.
+CREATE TABLE IF NOT EXISTS public.device_auth_links (
+    auth_user_id UUID PRIMARY KEY,
+    device_id VARCHAR(64) NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_device_auth_links_active_device
+    ON public.device_auth_links(device_id)
+    WHERE is_active;
+
+CREATE TABLE IF NOT EXISTS public.device_recovery_codes (
+    code_hash VARCHAR(64) PRIMARY KEY,
+    device_id VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    redeemed_at TIMESTAMPTZ,
+    redeemed_by_auth_uid UUID,
+    CONSTRAINT device_recovery_codes_hash_chk CHECK (code_hash ~ '^[0-9a-f]{64}$')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_device_recovery_codes_active_device
+    ON public.device_recovery_codes(device_id)
+    WHERE redeemed_at IS NULL;
+
+ALTER TABLE public.device_auth_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.device_recovery_codes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.device_auth_links, public.device_recovery_codes
+    FROM PUBLIC, anon, authenticated;
+
 -- ---------------------------------------------------------------------
 -- 5. Indici
 -- ---------------------------------------------------------------------
@@ -205,21 +235,177 @@ TO anon, authenticated;
 -- 5d. Row Level Security
 -- ---------------------------------------------------------------------
 -- Le sessioni anonime Supabase usano il ruolo authenticated. Le funzioni
--- SECURITY DEFINER evitano ricorsioni quando una policy di group_members
--- deve verificare l'appartenenza dell'utente allo stesso gruppo.
+-- risolvono l'identità stabile mantenendo le tabelle interne non accessibili via API.
+CREATE OR REPLACE FUNCTION public.current_device_id()
+RETURNS TEXT
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    current_auth_uid UUID := auth.uid();
+    linked_device_id TEXT;
+    linked_is_active BOOLEAN;
+BEGIN
+    IF current_auth_uid IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT device_id, is_active
+    INTO linked_device_id, linked_is_active
+    FROM public.device_auth_links
+    WHERE auth_user_id = current_auth_uid;
+
+    IF FOUND THEN
+        IF linked_is_active THEN
+            RETURN linked_device_id;
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    RETURN current_auth_uid::TEXT;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.register_device_recovery_code(p_code_hash TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    current_auth_uid UUID := auth.uid();
+    stable_device_id TEXT;
+BEGIN
+    IF current_auth_uid IS NULL THEN
+        RAISE EXCEPTION 'Sessione Supabase non valida.' USING ERRCODE = '42501';
+    END IF;
+    IF p_code_hash IS NULL OR lower(trim(p_code_hash)) !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'Codice di recupero non valido.' USING ERRCODE = '22023';
+    END IF;
+
+    stable_device_id := public.current_device_id();
+    IF stable_device_id IS NULL THEN
+        RAISE EXCEPTION 'Questa sessione del dispositivo non è più attiva.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO public.device_auth_links (auth_user_id, device_id, is_active)
+    VALUES (current_auth_uid, stable_device_id, true)
+    ON CONFLICT (auth_user_id) DO UPDATE
+    SET is_active = true
+    WHERE device_auth_links.device_id = EXCLUDED.device_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'La sessione Supabase è associata a un altro dispositivo.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    UPDATE public.device_recovery_codes
+    SET redeemed_at = now(),
+        redeemed_by_auth_uid = current_auth_uid
+    WHERE device_id = stable_device_id
+      AND redeemed_at IS NULL;
+
+    INSERT INTO public.device_recovery_codes (code_hash, device_id)
+    VALUES (lower(trim(p_code_hash)), stable_device_id);
+
+    RETURN true;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.restore_device_identity(p_code_hash TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    current_auth_uid UUID := auth.uid();
+    stable_device_id TEXT;
+    code_redeemed_at TIMESTAMPTZ;
+    code_redeemed_by UUID;
+    existing_device_id TEXT;
+BEGIN
+    IF current_auth_uid IS NULL THEN
+        RAISE EXCEPTION 'Sessione Supabase non valida.' USING ERRCODE = '42501';
+    END IF;
+    IF p_code_hash IS NULL OR lower(trim(p_code_hash)) !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'Codice di recupero non valido.' USING ERRCODE = '22023';
+    END IF;
+
+    SELECT device_id, redeemed_at, redeemed_by_auth_uid
+    INTO stable_device_id, code_redeemed_at, code_redeemed_by
+    FROM public.device_recovery_codes
+    WHERE code_hash = lower(trim(p_code_hash))
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Codice di recupero non valido o già utilizzato.'
+            USING ERRCODE = '22023';
+    END IF;
+
+    IF code_redeemed_at IS NOT NULL THEN
+        IF code_redeemed_by = current_auth_uid THEN
+            RETURN stable_device_id;
+        END IF;
+        RAISE EXCEPTION 'Codice di recupero non valido o già utilizzato.'
+            USING ERRCODE = '22023';
+    END IF;
+
+    SELECT device_id
+    INTO existing_device_id
+    FROM public.device_auth_links
+    WHERE auth_user_id = current_auth_uid;
+
+    IF FOUND AND existing_device_id <> stable_device_id THEN
+        RAISE EXCEPTION 'Questa sessione Supabase è già associata a un altro dispositivo.'
+            USING ERRCODE = 'P0001';
+    END IF;
+
+    UPDATE public.device_auth_links
+    SET is_active = false
+    WHERE device_id = stable_device_id
+      AND is_active;
+
+    INSERT INTO public.device_auth_links (auth_user_id, device_id, is_active)
+    VALUES (current_auth_uid, stable_device_id, true)
+    ON CONFLICT (auth_user_id) DO UPDATE
+    SET device_id = EXCLUDED.device_id,
+        is_active = true;
+
+    UPDATE public.device_recovery_codes
+    SET redeemed_at = now(),
+        redeemed_by_auth_uid = current_auth_uid
+    WHERE code_hash = lower(trim(p_code_hash));
+
+    RETURN stable_device_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.current_device_id() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.register_device_recovery_code(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.restore_device_identity(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.current_device_id() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.register_device_recovery_code(TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.restore_device_identity(TEXT) TO authenticated;
+
+-- Membership checks use invoker rights so the row policies below can filter
+-- group_members to the caller's own identity without recursive policy evaluation.
 CREATE OR REPLACE FUNCTION public.is_group_member(p_group_id UUID)
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
-    SELECT auth.uid() IS NOT NULL
+    SELECT public.current_device_id() IS NOT NULL
        AND EXISTS (
            SELECT 1
            FROM public.group_members
            WHERE group_id = p_group_id
-             AND device_id = auth.uid()::TEXT
+             AND device_id = public.current_device_id()
        );
 $$;
 
@@ -228,14 +414,14 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
-    SELECT auth.uid() IS NOT NULL
+    SELECT public.current_device_id() IS NOT NULL
        AND EXISTS (
            SELECT 1
            FROM public.groups
            WHERE id = p_group_id
-             AND created_by_device_id = auth.uid()::TEXT
+             AND created_by_device_id = public.current_device_id()
        );
 $$;
 
@@ -243,14 +429,17 @@ CREATE OR REPLACE FUNCTION public.is_subject_member(p_subject_id UUID)
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public
 AS $$
     SELECT EXISTS (
         SELECT 1
         FROM public.subject_instances
         WHERE id = p_subject_id
-          AND public.is_group_member(group_id)
+          AND (
+              public.is_group_member(group_id)
+              OR public.is_group_admin(group_id)
+          )
     );
 $$;
 
@@ -269,12 +458,15 @@ ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS groups_select_member ON public.groups;
 CREATE POLICY groups_select_member ON public.groups
     FOR SELECT
-    USING (public.is_group_member(id));
+    USING (
+        public.is_group_member(id)
+        OR public.is_group_admin(id)
+    );
 
 DROP POLICY IF EXISTS groups_insert_owner ON public.groups;
 CREATE POLICY groups_insert_owner ON public.groups
     FOR INSERT
-    WITH CHECK (created_by_device_id = auth.uid()::TEXT);
+    WITH CHECK (created_by_device_id = public.current_device_id());
 
 DROP POLICY IF EXISTS groups_update_admin ON public.groups;
 CREATE POLICY groups_update_admin ON public.groups
@@ -290,34 +482,41 @@ CREATE POLICY groups_delete_admin ON public.groups
 DROP POLICY IF EXISTS members_select_group ON public.group_members;
 CREATE POLICY members_select_group ON public.group_members
     FOR SELECT
-    USING (public.is_group_member(group_id));
+    USING (
+        device_id = public.current_device_id()
+        OR public.is_group_admin(group_id)
+        OR public.is_group_member(group_id)
+    );
 
 DROP POLICY IF EXISTS members_insert_self ON public.group_members;
 CREATE POLICY members_insert_self ON public.group_members
     FOR INSERT
-    WITH CHECK (device_id = auth.uid()::TEXT);
+    WITH CHECK (device_id = public.current_device_id());
 
 DROP POLICY IF EXISTS members_update_self ON public.group_members;
 CREATE POLICY members_update_self ON public.group_members
     FOR UPDATE
-    USING (device_id = auth.uid()::TEXT)
-    WITH CHECK (device_id = auth.uid()::TEXT);
+    USING (device_id = public.current_device_id())
+    WITH CHECK (device_id = public.current_device_id());
 
 DROP POLICY IF EXISTS members_delete_self ON public.group_members;
 CREATE POLICY members_delete_self ON public.group_members
     FOR DELETE
-    USING (device_id = auth.uid()::TEXT);
+    USING (device_id = public.current_device_id());
 
 DROP POLICY IF EXISTS subjects_select_member ON public.subject_instances;
 CREATE POLICY subjects_select_member ON public.subject_instances
     FOR SELECT
-    USING (public.is_group_member(group_id));
+    USING (
+        public.is_group_member(group_id)
+        OR public.is_group_admin(group_id)
+    );
 
 DROP POLICY IF EXISTS subjects_insert_admin ON public.subject_instances;
 CREATE POLICY subjects_insert_admin ON public.subject_instances
     FOR INSERT
     WITH CHECK (
-        created_by_device_id = auth.uid()::TEXT
+        created_by_device_id = public.current_device_id()
         AND public.is_group_admin(group_id)
     );
 
@@ -341,7 +540,7 @@ DROP POLICY IF EXISTS ratings_insert_self ON public.ratings;
 CREATE POLICY ratings_insert_self ON public.ratings
     FOR INSERT
     WITH CHECK (
-        device_id = auth.uid()::TEXT
+        device_id = public.current_device_id()
         AND public.is_subject_member(subject_instance_id)
     );
 
@@ -349,11 +548,11 @@ DROP POLICY IF EXISTS ratings_update_self ON public.ratings;
 CREATE POLICY ratings_update_self ON public.ratings
     FOR UPDATE
     USING (
-        device_id = auth.uid()::TEXT
+        device_id = public.current_device_id()
         AND public.is_subject_member(subject_instance_id)
     )
     WITH CHECK (
-        device_id = auth.uid()::TEXT
+        device_id = public.current_device_id()
         AND public.is_subject_member(subject_instance_id)
     );
 
@@ -361,7 +560,7 @@ DROP POLICY IF EXISTS ratings_delete_self ON public.ratings;
 CREATE POLICY ratings_delete_self ON public.ratings
     FOR DELETE
     USING (
-        device_id = auth.uid()::TEXT
+        device_id = public.current_device_id()
         AND public.is_subject_member(subject_instance_id)
     );
 
@@ -386,7 +585,8 @@ AS $$
 DECLARE
     target_group public.groups;
 BEGIN
-    IF auth.uid() IS NULL OR auth.uid()::TEXT <> p_device_id THEN
+    IF public.current_device_id() IS NULL
+       OR public.current_device_id() <> p_device_id THEN
         RAISE EXCEPTION 'Identità Supabase non valida.'
             USING ERRCODE = '42501';
     END IF;

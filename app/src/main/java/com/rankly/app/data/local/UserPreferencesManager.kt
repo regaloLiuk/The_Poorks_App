@@ -63,6 +63,16 @@ class UserPreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun replaceGroupCodes(inviteCodes: Collection<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_JOINED_GROUP_CODES] = inviteCodes
+                .map { it.uppercase().trim() }
+                .filter { it.isNotBlank() }
+                .toSet()
+            prefs.remove(KEY_SELECTED_GROUP_CODE)
+        }
+    }
+
     suspend fun removeGroupCode(inviteCode: String) {
         val code = inviteCode.uppercase().trim()
         context.dataStore.edit { prefs ->
@@ -79,5 +89,9 @@ class UserPreferencesManager(private val context: Context) {
 
     suspend fun setSelectedGroupCode(inviteCode: String) {
         context.dataStore.edit { it[KEY_SELECTED_GROUP_CODE] = inviteCode.uppercase().trim() }
+    }
+
+    suspend fun clearSelectedGroupCode() {
+        context.dataStore.edit { it.remove(KEY_SELECTED_GROUP_CODE) }
     }
 }

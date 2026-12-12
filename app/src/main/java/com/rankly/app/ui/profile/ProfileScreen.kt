@@ -47,6 +47,7 @@ import com.rankly.app.ui.RanklyUiState
 import com.rankly.app.ui.components.BentoCard
 import com.rankly.app.ui.components.CircleIconButton
 import com.rankly.app.ui.components.EmptyState
+import com.rankly.app.ui.components.DeviceRecoveryPanel
 import com.rankly.app.ui.components.GhostButton
 import com.rankly.app.ui.components.PoorksAvatar
 import com.rankly.app.ui.components.PoorksIcons
@@ -74,6 +75,8 @@ fun ProfileScreen(
     onAddGroup: () -> Unit,
     onRefresh: () -> Unit,
     onMessage: (String) -> Unit,
+    onCreateRecoveryCode: () -> Unit,
+    onRestoreDevice: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
@@ -187,6 +190,13 @@ fun ProfileScreen(
                     ProfileStat(value = anonymousVotes.toString(), label = "Voti anonimi", modifier = Modifier.weight(1f))
                 }
             }
+        }
+        item(key = "device-recovery") {
+            DeviceRecoveryPanel(
+                isSubmitting = state.isSubmitting,
+                onCreateCode = onCreateRecoveryCode,
+                onRestore = onRestoreDevice
+            )
         }
         item(key = "votes-title") {
             SectionTitle(text = "I miei voti")
@@ -320,7 +330,9 @@ private fun ProfilePreview() {
             onOpenVote = {},
             onAddGroup = {},
             onRefresh = {},
-            onMessage = {}
+            onMessage = {},
+            onCreateRecoveryCode = {},
+            onRestoreDevice = {}
         )
     }
 }

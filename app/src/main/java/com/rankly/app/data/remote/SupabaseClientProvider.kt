@@ -25,14 +25,13 @@ object SupabaseClientProvider {
         return client
     }
 
-    /**
-     * Garantisce una sessione anonima verificata da Supabase e restituisce il relativo UUID.
-     * Questo valore, e non un UUID locale generato dall'app, deve essere usato come device_id
-     * nelle righe del database affinché le policy RLS possano verificare l'identità.
-     */
-    suspend fun requireAuthenticatedDeviceId(): String {
+    /** Garantisce una sessione anonima Supabase; le query usano poi l'identità stabile via RPC. */
+    suspend fun requireAuthenticatedDeviceId(allowAnonymousSignIn: Boolean): String {
         val supabase = requireClient()
         if (supabase.auth.currentSessionOrNull() == null) {
+            check(allowAnonymousSignIn) {
+                "La sessione Supabase del dispositivo non è disponibile. Accesso bloccato per evitare una nuova identità."
+            }
             supabase.auth.signInAnonymously()
         }
         return requireNotNull(supabase.auth.currentUserOrNull()?.id) {

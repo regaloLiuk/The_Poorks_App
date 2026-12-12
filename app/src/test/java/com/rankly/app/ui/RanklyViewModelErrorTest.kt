@@ -1,6 +1,7 @@
 package com.rankly.app.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class RanklyViewModelErrorTest {
@@ -34,6 +35,30 @@ class RanklyViewModelErrorTest {
         assertEquals(
             "Invalid column value for this operation",
             error.toUserMessage("Operazione non riuscita.")
+        )
+    }
+
+    @Test
+    fun `first authenticated identity is accepted when no identity was saved`() {
+        assertEquals(
+            "auth-device-id",
+            requireSameDeviceIdentity(savedDeviceId = null, authenticatedDeviceId = "auth-device-id")
+        )
+    }
+
+    @Test
+    fun `different authenticated identity is rejected instead of replacing saved identity`() {
+        val error = assertThrows(IllegalStateException::class.java) {
+            requireSameDeviceIdentity(
+                savedDeviceId = "saved-device-id",
+                authenticatedDeviceId = "new-auth-device-id"
+            )
+        }
+
+        assertEquals(
+            "L'identità Supabase attiva non coincide con quella salvata sul dispositivo. " +
+                "Accesso bloccato per evitare una nuova identità.",
+            error.message
         )
     }
 }
