@@ -47,7 +47,7 @@ class GroupRepository {
                 put("p_anonymous", anonymous)
                 put("p_device_id", deviceId)
             }
-        ).decodeSingle()
+        ).decodeAs()
 
     /** Gruppi per id: servono per mostrare i voti personali dati in gruppi già lasciati. */
     suspend fun findByIds(ids: Collection<String>): List<FriendGroup> {

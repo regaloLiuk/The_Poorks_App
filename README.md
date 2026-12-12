@@ -104,7 +104,7 @@ The_Poorks_App/
    * Crea un progetto su [Supabase](https://supabase.com).
    * In **Authentication → Providers** abilita **Anonymous Sign-ins**. Rankly usa una sessione anonima verificata da Supabase per identificare il dispositivo senza account o password.
    * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app.
-   * Prima di un rilascio pubblico definisci policy RLS adeguate (l'architettura zero-login usa la chiave anon).
+   * Lo script configura RLS per consentire ai membri di leggere il proprio gruppo, agli amministratori di gestire gruppo e soggetti e a ogni utente anonimo autenticato di modificare solo i propri membri e voti.
 2. **Configura le chiavi:**
    * Copia `local.properties.example` in `local.properties` nella root del progetto e inserisci i valori del tuo progetto:
      ```properties
