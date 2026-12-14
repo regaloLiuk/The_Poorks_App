@@ -128,10 +128,11 @@ internal object PreviewData {
 
     val uiState: RanklyUiState by lazy {
         RanklyUiState(
+            authStatus = AuthStatus.SIGNED_IN,
             isInitialLoading = false,
             hasLoadedOnce = true,
             deviceId = ME,
-            nickname = "Luca",
+            nickname = "luca.rossi",
             savedGroupCodes = listOf(group.inviteCode),
             selectedGroupCode = group.inviteCode,
             groups = listOf(group),

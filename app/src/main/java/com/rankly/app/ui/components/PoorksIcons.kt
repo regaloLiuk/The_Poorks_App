@@ -42,7 +42,7 @@ object PoorksIcons {
         }.build()
     }
 
-    /** Due fogli sovrapposti: copia del codice invito o dell'ID dispositivo. */
+    /** Due fogli sovrapposti: copia del codice invito o dell'ID account. */
     val Copy: ImageVector by lazy {
         ImageVector.Builder(
             name = "Poorks.Copy",

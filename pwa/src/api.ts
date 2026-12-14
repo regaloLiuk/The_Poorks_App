@@ -1,5 +1,85 @@
 import { requireSupabase } from "./supabase";
-import type { Group, Member, Profile, Rating, Subject } from "./types";
+import type { AccountProfile, Group, Member, Profile, Rating, Subject } from "./types";
+
+/** Account collegato alla sessione corrente, oppure null se il browser non ha effettuato l'accesso. */
+export async function currentAccount(): Promise<AccountProfile | null> {
+  const { data, error } = await requireSupabase().rpc("current_account");
+  if (error) throw error;
+  return (data as AccountProfile | null) ?? null;
+}
+
+/**
+ * Crea l'account e lo collega alla sessione corrente. Senza codice il database conserva i gruppi
+ * e i voti della sessione (versione senza account); con il codice di recupero importa quel profilo.
+ */
+export async function registerAccount(
+  nickname: string,
+  password: string,
+  recoveryCode: string,
+): Promise<AccountProfile> {
+  const { data, error } = await requireSupabase().rpc("register_account", {
+    p_nickname: nickname.trim(),
+    p_password: password,
+    p_avatar_data: null,
+    p_recovery_code: recoveryCode.trim() || null,
+  });
+  if (error) throw error;
+  if (!data) throw new Error("Registrazione non riuscita: riprova.");
+  return data as AccountProfile;
+}
+
+/** Collega la sessione all'account; null se nickname o password non sono corretti. */
+export async function loginAccount(nickname: string, password: string): Promise<AccountProfile | null> {
+  const { data, error } = await requireSupabase().rpc("login_account", {
+    p_nickname: nickname.trim(),
+    p_password: password,
+  });
+  if (error) throw error;
+  return (data as AccountProfile | null) ?? null;
+}
+
+/** Nickname univoco: il database lo aggiorna anche nei gruppi e nelle note non anonime. */
+export async function updateAccountNickname(nickname: string): Promise<AccountProfile> {
+  const { data, error } = await requireSupabase().rpc("update_account_nickname", {
+    p_nickname: nickname.trim(),
+  });
+  if (error) throw error;
+  if (!data) throw new Error("La sessione è scaduta: accedi di nuovo.");
+  return data as AccountProfile;
+}
+
+/** false se la password attuale non è corretta; in caso di successo gli altri dispositivi vengono scollegati. */
+export async function changeAccountPassword(currentPassword: string, newPassword: string): Promise<boolean> {
+  const { data, error } = await requireSupabase().rpc("change_account_password", {
+    p_current_password: currentPassword,
+    p_new_password: newPassword,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
+/** Scollega la sessione del browser dall'account (le altre sessioni restano attive). */
+export async function logoutAccount(): Promise<void> {
+  const { error } = await requireSupabase().rpc("logout_account");
+  if (error) throw error;
+}
+
+/** Gruppi in cui l'account è membro, compresi quelli aggiunti dall'app Android o da altri browser. */
+export async function loadMemberGroups(userId: string): Promise<Group[]> {
+  const memberships = await requireSupabase()
+    .from("group_members")
+    .select("group_id")
+    .eq("device_id", userId);
+  if (memberships.error) throw memberships.error;
+
+  const rows = (memberships.data ?? []) as Array<{ group_id: string }>;
+  const groupIds = [...new Set(rows.map((row) => row.group_id))];
+  if (groupIds.length === 0) return [];
+
+  const groups = await requireSupabase().from("groups").select("*").in("id", groupIds);
+  if (groups.error) throw groups.error;
+  return (groups.data ?? []) as Group[];
+}
 
 export async function joinGroup(code: string, profile: Profile): Promise<Group> {
   const { data, error } = await requireSupabase().rpc("join_group_by_invite_code", {
@@ -14,16 +94,6 @@ export async function joinGroup(code: string, profile: Profile): Promise<Group> 
   const group = Array.isArray(data) ? data[0] : data;
   if (!group) throw new Error("Gruppo non trovato.");
   return group as Group;
-}
-
-export async function loadGroups(codes: string[]): Promise<Group[]> {
-  if (codes.length === 0) return [];
-  const { data, error } = await requireSupabase()
-    .from("groups")
-    .select("*")
-    .in("invite_code", codes);
-  if (error) throw error;
-  return (data ?? []) as Group[];
 }
 
 export async function loadGroupData(groupId: string): Promise<{

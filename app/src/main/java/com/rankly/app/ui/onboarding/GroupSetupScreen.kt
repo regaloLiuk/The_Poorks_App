@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +43,6 @@ import com.rankly.app.ui.components.BentoCard
 import com.rankly.app.ui.components.BottomActionBar
 import com.rankly.app.ui.components.BrandLogo
 import com.rankly.app.ui.components.ChoicePill
-import com.rankly.app.ui.components.DeviceRecoveryPanel
 import com.rankly.app.ui.components.GhostButton
 import com.rankly.app.ui.components.GradientButton
 import com.rankly.app.ui.components.PoorksAvatar
@@ -58,8 +59,9 @@ import com.rankly.app.ui.theme.PoorksColors
 import com.rankly.app.ui.theme.PoorksTheme
 
 /**
- * Primo avvio (e "Crea o unisciti" dai menu): profilo locale e scelta tra creare un gruppo
+ * Account senza gruppi (e "Crea o unisciti" dai menu): scelta tra creare un gruppo
  * (diventando Amministratore) oppure entrare con codice invito (come Valutatore, anche anonimo).
+ * Il nickname è quello univoco dell'account (modificabile dal Profilo); qui si può cambiare l'avatar.
  */
 @Composable
 fun GroupSetupScreen(
@@ -68,15 +70,12 @@ fun GroupSetupScreen(
     isSubmitting: Boolean,
     onBack: (() -> Unit)?,
     onAvatarPicked: (String) -> Unit,
-    onCreate: (draft: GroupDraft, nickname: String) -> Unit,
-    onJoin: (code: String, nickname: String, anonymous: Boolean) -> Unit,
+    onCreate: (draft: GroupDraft) -> Unit,
+    onJoin: (code: String, anonymous: Boolean) -> Unit,
     onMessage: (String) -> Unit,
-    isRecoverySubmitting: Boolean = false,
-    onCreateRecoveryCode: () -> Unit = {},
-    onRestoreDevice: (String) -> Unit = {}
+    onLogout: (() -> Unit)? = null
 ) {
     var createMode by rememberSaveable { mutableStateOf(true) }
-    var nicknameText by rememberSaveable { mutableStateOf(nickname) }
     var inviteCode by rememberSaveable { mutableStateOf("") }
     var anonymousJoin by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -108,10 +107,10 @@ fun GroupSetupScreen(
                         if (createMode) {
                             val draft = editor.toDraft()
                             validationError = GroupRules.validate(draft)
-                            if (validationError == null) onCreate(draft, nicknameText)
+                            if (validationError == null) onCreate(draft)
                         } else {
                             validationError = if (inviteCode.isBlank()) "Inserisci il codice invito." else null
-                            if (validationError == null) onJoin(inviteCode, nicknameText, anonymousJoin)
+                            if (validationError == null) onJoin(inviteCode, anonymousJoin)
                         }
                     }
                 )
@@ -128,43 +127,40 @@ fun GroupSetupScreen(
         ) {
             if (onBack == null) WelcomeHero()
 
-            if (onBack == null) {
-                DeviceRecoveryPanel(
-                    isSubmitting = isRecoverySubmitting,
-                    onCreateCode = onCreateRecoveryCode,
-                    onRestore = onRestoreDevice
-                )
-            }
-
             BentoCard(modifier = Modifier.fillMaxWidth()) {
                 SectionTitle(text = "Il tuo profilo")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     PoorksAvatar(
                         image = avatar,
-                        name = nicknameText.ifBlank { "Tu" },
+                        name = nickname.ifBlank { "Tu" },
                         size = 68.dp,
                         ring = PoorksBrushes.Primary
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Avatar visibile nella barra dei partecipanti",
+                            text = nickname,
+                            color = PoorksColors.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (!createMode && anonymousJoin) {
+                                "In forma anonima nickname e avatar non saranno mostrati."
+                            } else {
+                                "Nickname e avatar visibili ai membri del gruppo"
+                            },
                             color = PoorksColors.TextSecondary,
                             style = MaterialTheme.typography.bodySmall
                         )
                         GhostButton(
                             text = if (avatar.isBlank()) "Carica avatar" else "Cambia avatar",
                             onClick = pickAvatar,
+                            enabled = !isSubmitting,
                             icon = Icons.Filled.Edit
                         )
                     }
                 }
-                PoorksTextField(
-                    value = nicknameText,
-                    onValueChange = { nicknameText = it.take(GroupRules.MAX_NICKNAME_LENGTH) },
-                    label = if (!createMode && anonymousJoin) "Nickname (non verrà mostrato)" else "Il tuo nickname",
-                    placeholder = "Es. Marco",
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -230,6 +226,17 @@ fun GroupSetupScreen(
             validationError?.let { message ->
                 Text(text = message, color = PoorksColors.Error, style = MaterialTheme.typography.bodyMedium)
             }
+
+            if (onLogout != null) {
+                GhostButton(
+                    text = "Esci dall'account",
+                    onClick = onLogout,
+                    enabled = !isSubmitting,
+                    icon = Icons.AutoMirrored.Filled.ExitToApp,
+                    color = PoorksColors.Error,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -273,14 +280,15 @@ private fun WelcomeHero() {
 private fun GroupSetupPreview() {
     PoorksTheme {
         GroupSetupScreen(
-            nickname = "Marco",
+            nickname = "luca.rossi",
             avatar = "",
             isSubmitting = false,
             onBack = null,
             onAvatarPicked = {},
-            onCreate = { _, _ -> },
-            onJoin = { _, _, _ -> },
-            onMessage = {}
+            onCreate = {},
+            onJoin = { _, _ -> },
+            onMessage = {},
+            onLogout = {}
         )
     }
 }

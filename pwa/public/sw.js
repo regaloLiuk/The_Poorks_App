@@ -1,4 +1,6 @@
-const CACHE = "the-poorks-v1";
+// Nuovo nome a ogni rilascio incompatibile: l'attivazione elimina la cache precedente
+// e al ricaricamento la PWA usa subito la versione con accesso tramite account.
+const CACHE = "the-poorks-v2";
 const APP_SHELL = [
   "/The_Poorks_App/",
   "/The_Poorks_App/index.html",

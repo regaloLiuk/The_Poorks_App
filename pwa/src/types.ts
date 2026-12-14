@@ -50,7 +50,19 @@ export interface Member {
 }
 
 export interface Profile {
+  /** ID dell'account (user_accounts.user_id): è il valore delle colonne device_id su Supabase. */
   deviceId: string;
+  /** Nickname univoco dell'account. */
   nickname: string;
+  /** Preferenza locale: partecipazione e voti anonimi di default. */
   anonymous: boolean;
+  /** false per i profili salvati dalla versione senza account. */
+  account: boolean;
+}
+
+/** Profilo pubblico restituito dalle RPC dell'account (mai l'hash della password). */
+export interface AccountProfile {
+  user_id: string;
+  nickname: string;
+  avatar_data: string | null;
 }

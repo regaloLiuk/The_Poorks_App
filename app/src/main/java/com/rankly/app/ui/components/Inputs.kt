@@ -30,6 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +41,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,6 +103,7 @@ fun PoorksTextField(
     supportingText: String? = null,
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge
 ) {
     OutlinedTextField(
@@ -127,11 +135,57 @@ fun PoorksTextField(
         },
         isError = isError,
         keyboardOptions = keyboardOptions,
+        visualTransformation = visualTransformation,
         singleLine = singleLine,
         maxLines = maxLines,
         minLines = minLines,
         shape = MaterialTheme.shapes.medium,
         colors = poorksFieldColors()
+    )
+}
+
+/**
+ * Campo password: testo nascosto e pulsante "Mostra/Nascondi" (le icone a forma di occhio non
+ * sono incluse in `material-icons-core`). Il valore va tenuto in `remember`, non in
+ * `rememberSaveable`, per non salvare la password nello stato dell'Activity.
+ */
+@Composable
+fun PasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    supportingText: String? = null,
+    isError: Boolean = false,
+    enabled: Boolean = true,
+    imeAction: ImeAction = ImeAction.Next
+) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    PoorksTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        modifier = modifier,
+        enabled = enabled,
+        supportingText = supportingText,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = imeAction),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            Text(
+                text = if (visible) "Nascondi" else "Mostra",
+                color = PoorksColors.Pink,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = enabled,
+                        onClickLabel = if (visible) "Nascondi password" else "Mostra password",
+                        role = Role.Button
+                    ) { visible = !visible }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
     )
 }
 

@@ -4,14 +4,16 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rankly.app.data.local.UserPreferencesManager
-import com.rankly.app.data.remote.DeviceIdentityRepository
+import com.rankly.app.data.remote.AccountRepository
 import com.rankly.app.data.remote.GroupRepository
 import com.rankly.app.data.remote.RatingRepository
+import com.rankly.app.data.remote.StoredSession
 import com.rankly.app.data.remote.SupabaseClientProvider
-import com.rankly.app.domain.DeviceRecoveryCode
+import com.rankly.app.domain.AccountRules
 import com.rankly.app.domain.GroupRules
 import com.rankly.app.domain.MemberResolver
 import com.rankly.app.domain.ScoreEngine
+import com.rankly.app.domain.model.AccountProfile
 import com.rankly.app.domain.model.FriendGroup
 import com.rankly.app.domain.model.GroupDraft
 import com.rankly.app.domain.model.GroupInsert
@@ -34,7 +36,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,6 +96,10 @@ data class PersonalVote(
 
 /** Operazioni avviate dall'utente: l'esito viene esposto una sola volta in [RanklyUiState.outcome]. */
 enum class UserAction {
+    REGISTER,
+    LOGIN,
+    LOGOUT,
+    CHANGE_PASSWORD,
     CREATE_GROUP,
     JOIN_GROUP,
     UPDATE_GROUP,
@@ -102,11 +107,17 @@ enum class UserAction {
     CREATE_SUBJECT,
     SUBMIT_RATING,
     DELETE_SUBJECT,
-    CREATE_RECOVERY_CODE,
-    RESTORE_DEVICE,
     UPDATE_PROFILE,
     UPDATE_MEMBERSHIP
 }
+
+/**
+ * Stato dell'accesso all'account:
+ * - [CHECKING]: verifica della sessione salvata (splash, oppure errore con "Riprova");
+ * - [SIGNED_OUT]: schermata di accesso / registrazione;
+ * - [SIGNED_IN]: app principale con i gruppi dell'account.
+ */
+enum class AuthStatus { CHECKING, SIGNED_OUT, SIGNED_IN }
 
 sealed interface OperationOutcome {
     val action: UserAction
@@ -119,13 +130,20 @@ sealed interface OperationOutcome {
 /**
  * Stato unico e immutabile dell'app (MVVM unidirezionale).
  *
+ * - Accesso: [authStatus], con [authError] se la verifica della sessione non riesce (rete);
+ *   [hasLegacyProfile] segnala gruppi e voti della versione senza account da conservare.
  * - Loading: [isInitialLoading] durante il primo caricamento, [isRefreshing] per gli aggiornamenti
  *   in background (non sostituiscono mai la schermata corrente).
  * - Error: [loadError] per il caricamento, [OperationOutcome.Failure] per le operazioni.
  * - Success: [groups], [boards] e [personalVotes].
+ *
+ * [deviceId] è l'ID dell'account (lo stesso su app e PWA), [nickname] il suo nickname univoco.
  */
 data class RanklyUiState(
     val isConfigured: Boolean = true,
+    val authStatus: AuthStatus = AuthStatus.CHECKING,
+    val authError: String? = null,
+    val hasLegacyProfile: Boolean = false,
     val isInitialLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val hasLoadedOnce: Boolean = false,
@@ -133,7 +151,6 @@ data class RanklyUiState(
     val realtimeError: String? = null,
     val runningAction: UserAction? = null,
     val outcome: OperationOutcome? = null,
-    val recoveryCode: String? = null,
     val deviceId: String = "",
     val nickname: String = "",
     val avatar: String = "",
@@ -146,9 +163,14 @@ data class RanklyUiState(
     val isSubmitting: Boolean
         get() = runningAction != null
 
-    /** Primo avvio: nessun gruppo salvato sul dispositivo (non dipende dall'esito della rete). */
+    /**
+     * Account senza gruppi: creazione o ingresso con codice invito. Richiede un caricamento
+     * riuscito, perché i gruppi dell'account arrivano dal server: un errore di rete deve mostrare
+     * "Riprova" e non la schermata di creazione (si rischierebbero gruppi duplicati).
+     */
     val needsOnboarding: Boolean
-        get() = isConfigured && !isInitialLoading && savedGroupCodes.isEmpty()
+        get() = isConfigured && authStatus == AuthStatus.SIGNED_IN && !isInitialLoading &&
+            hasLoadedOnce && savedGroupCodes.isEmpty()
 
     val selectedGroup: FriendGroup?
         get() = groups.firstOrNull { it.inviteCode == selectedGroupCode } ?: groups.firstOrNull()
@@ -166,7 +188,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     private val preferences = UserPreferencesManager(application)
     private val groupRepository = GroupRepository()
     private val ratingRepository = RatingRepository()
-    private val identityRepository = DeviceIdentityRepository()
+    private val accountRepository = AccountRepository()
     private val random = SecureRandom()
 
     private val mutableState = MutableStateFlow(RanklyUiState())
@@ -176,6 +198,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     // (es. molti eventi Realtime) in un solo caricamento, senza sovrapposizioni.
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
     private var realtimeJob: Job? = null
+    private var sessionCheckJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -198,19 +221,80 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(outcome = null) }
     }
 
-    fun consumeRecoveryCode() {
-        mutableState.update { it.copy(recoveryCode = null) }
+    // ---------------------------------------------------------------------------------------
+    // Account: registrazione, accesso e logout
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Crea l'account con nickname univoco e password. Senza codice il database conserva gruppi,
+     * voti e ruoli già presenti su questo dispositivo; con il codice di recupero della versione
+     * precedente importa quel profilo (anche dopo una reinstallazione).
+     */
+    fun register(nickname: String, password: String, confirmation: String, recoveryCode: String) =
+        runAction(UserAction.REGISTER) {
+            val cleanNickname = nickname.trim()
+            AccountRules.validateNickname(cleanNickname)?.let { throw UserFacingException(it) }
+            AccountRules.validatePassword(password, confirmation)?.let { throw UserFacingException(it) }
+            SupabaseClientProvider.ensureSession()
+            // L'avatar locale appartiene al profilo di questo dispositivo: diventa quello dell'account.
+            val localAvatar = preferences.avatarUriFlow.first().takeIf { it.startsWith("data:") }
+            val account = accountRepository.register(
+                nickname = cleanNickname,
+                password = password,
+                avatarData = localAvatar,
+                recoveryCode = recoveryCode.trim().ifBlank { null }
+            )
+            signIn(account)
+            "Account creato: benvenuto, ${account.nickname}!"
+        }
+
+    /** Accesso con nickname e password: ritrova gruppi, voti e ruoli dell'account su questo dispositivo. */
+    fun login(nickname: String, password: String) = runAction(UserAction.LOGIN) {
+        val cleanNickname = nickname.trim()
+        if (cleanNickname.isEmpty() || password.isEmpty()) {
+            throw UserFacingException("Inserisci nickname e password.")
+        }
+        SupabaseClientProvider.ensureSession()
+        val account = accountRepository.login(cleanNickname, password)
+            ?: throw UserFacingException("Nickname o password non corretti.")
+        signIn(account)
+        "Bentornato, ${account.nickname}!"
+    }
+
+    /** Logout: scollega questa sessione dall'account e rimuove i dati locali (anche senza rete). */
+    fun logout() = runAction(UserAction.LOGOUT) {
+        bestEffort { accountRepository.logout() }
+        SupabaseClientProvider.signOut()
+        signOutLocally()
+        "Sei uscito dall'account."
+    }
+
+    /** Cambio password: le altre sessioni dell'account dovranno accedere con la nuova password. */
+    fun changePassword(currentPassword: String, newPassword: String, confirmation: String) =
+        runAction(UserAction.CHANGE_PASSWORD) {
+            if (currentPassword.isEmpty()) throw UserFacingException("Inserisci la password attuale.")
+            AccountRules.validatePassword(newPassword, confirmation)?.let { throw UserFacingException(it) }
+            requireAccount()
+            if (!accountRepository.changePassword(currentPassword, newPassword)) {
+                throw UserFacingException("La password attuale non è corretta.")
+            }
+            "Password aggiornata: sugli altri dispositivi dovrai accedere di nuovo."
+        }
+
+    /** "Riprova" dopo una verifica dell'accesso non riuscita (es. avvio senza rete). */
+    fun retrySessionCheck() {
+        if (mutableState.value.authStatus != AuthStatus.CHECKING || sessionCheckJob?.isActive == true) return
+        sessionCheckJob = viewModelScope.launch { checkSession() }
     }
 
     // ---------------------------------------------------------------------------------------
     // Gruppi
     // ---------------------------------------------------------------------------------------
 
-    /** Crea un gruppo: chi lo crea ne diventa Amministratore (`created_by_device_id`). */
-    fun createGroup(draft: GroupDraft, nickname: String) = runAction(UserAction.CREATE_GROUP) {
+    /** Crea un gruppo: chi lo crea ne diventa Amministratore (`created_by_device_id` = ID account). */
+    fun createGroup(draft: GroupDraft) = runAction(UserAction.CREATE_GROUP) {
         GroupRules.validate(draft)?.let { throw UserFacingException(it) }
         val deviceId = authenticatedDeviceId()
-        saveNicknameIfProvided(nickname)
         val clean = draft.normalized()
         val group = insertGroupWithUniqueCode { code ->
             GroupInsert(
@@ -225,19 +309,22 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                 commentsEnabled = clean.commentsEnabled
             )
         }
+        // La partecipazione dell'Amministratore viene creata dal database insieme al gruppo.
         rememberJoinedGroup(group)
-        group.id?.let { id -> bestEffort { groupRepository.upsertMember(membershipPayload(id, deviceId, anonymous = false)) } }
         "Gruppo creato! Codice invito: ${group.inviteCode}"
     }
 
-    /** Ingresso tramite codice invito come Valutatore, con nickname oppure in forma anonima. */
-    fun joinGroup(inviteCode: String, nickname: String, anonymous: Boolean) = runAction(UserAction.JOIN_GROUP) {
+    /**
+     * Ingresso tramite codice invito come Valutatore, con il nickname dell'account oppure in forma
+     * anonima (il database impone comunque nickname e avatar dell'account alle righe non anonime).
+     */
+    fun joinGroup(inviteCode: String, anonymous: Boolean) = runAction(UserAction.JOIN_GROUP) {
         val code = inviteCode.trim().uppercase()
         if (code.isEmpty()) throw UserFacingException("Inserisci il codice invito.")
-        if (!anonymous) saveNicknameIfProvided(nickname)
         val deviceId = authenticatedDeviceId()
-        val nicknameForGroup = if (anonymous) null else nickname.trim().take(GroupRules.MAX_NICKNAME_LENGTH).ifBlank { null }
-        val avatarForGroup = if (anonymous) null else preferences.avatarUriFlow.first().takeIf { it.startsWith("data:") }
+        val state = mutableState.value
+        val nicknameForGroup = if (anonymous) null else state.nickname.ifBlank { null }
+        val avatarForGroup = if (anonymous) null else state.avatar.takeIf { it.startsWith("data:") }
         val group = try {
             groupRepository.joinByInviteCode(code, nicknameForGroup, avatarForGroup, anonymous, deviceId)
         } catch (exception: Exception) {
@@ -278,12 +365,15 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         "Impostazioni del gruppo salvate."
     }
 
-    /** Rimuove il gruppo dalla lista locale e la partecipazione dalla barra membri. */
+    /**
+     * Lascia il gruppo: la partecipazione viene rimossa prima su Supabase (i gruppi dell'account
+     * sono sincronizzati tra dispositivi, quindi altrimenti ricomparirebbe) e poi localmente.
+     */
     fun leaveGroup(groupId: String) = runAction(UserAction.LEAVE_GROUP) {
         val group = requireGroup(groupId)
         val deviceId = authenticatedDeviceId()
+        groupRepository.removeMember(groupId, deviceId)
         preferences.removeGroupCode(group.inviteCode)
-        bestEffort { groupRepository.removeMember(groupId, deviceId) }
         mutableState.update { state ->
             val remaining = state.groups.filterNot { it.id == groupId }
             state.copy(
@@ -375,135 +465,181 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     // Profilo
     // ---------------------------------------------------------------------------------------
 
+    /**
+     * Cambia il nickname dell'account: il database ne verifica l'unicità e lo aggiorna in tutti
+     * i gruppi e nelle note non anonime, anche su app e PWA già connesse.
+     */
     fun saveNickname(nickname: String) = runAction(UserAction.UPDATE_PROFILE) {
         val clean = nickname.trim()
-        if (clean.length > GroupRules.MAX_NICKNAME_LENGTH) {
-            throw UserFacingException("Il nickname può avere al massimo ${GroupRules.MAX_NICKNAME_LENGTH} caratteri.")
-        }
-        preferences.setNickname(clean)
-        mutableState.update { it.copy(nickname = clean) }
-        if (syncProfileToGroups()) {
-            "Nickname salvato."
-        } else {
-            "Nickname salvato sul dispositivo, ma non in tutti i gruppi: riprova più tardi."
-        }
+        AccountRules.validateNickname(clean)?.let { throw UserFacingException(it) }
+        requireAccount()
+        applyAccountProfile(accountRepository.updateNickname(clean))
+        "Nickname aggiornato."
     }
 
-    /** [dataUri] è la miniatura prodotta da `ImageCodec`: resta valida anche dopo il riavvio. */
+    /**
+     * [dataUri] è la miniatura prodotta da `ImageCodec`: viene salvata sull'account, quindi
+     * ricompare su ogni dispositivo dopo l'accesso ed è propagata ai gruppi non anonimi.
+     */
     fun saveAvatar(dataUri: String) = runAction(UserAction.UPDATE_PROFILE) {
-        preferences.setAvatarUri(dataUri)
-        mutableState.update { it.copy(avatar = dataUri) }
-        if (syncProfileToGroups()) {
-            "Avatar aggiornato."
-        } else {
-            "Avatar salvato sul dispositivo, ma non in tutti i gruppi: riprova più tardi."
-        }
-    }
-
-    fun createRecoveryCode() = runAction(UserAction.CREATE_RECOVERY_CODE) {
-        authenticatedDeviceId()
-        val code = DeviceRecoveryCode.generate()
-        identityRepository.registerRecoveryCode(
-            checkNotNull(DeviceRecoveryCode.hash(code)) { "Impossibile generare il codice di recupero." }
-        )
-        mutableState.update { it.copy(recoveryCode = code) }
-        "Codice di recupero generato. Salvalo: non verrà conservato nell'app."
-    }
-
-    fun restoreDevice(code: String) = runAction(UserAction.RESTORE_DEVICE) {
-        val codeHash = DeviceRecoveryCode.hash(code)
-            ?: throw UserFacingException("Il codice di recupero non è valido.")
-        SupabaseClientProvider.requireAuthenticatedDeviceId(allowAnonymousSignIn = true)
-        val deviceId = try {
-            identityRepository.restoreDeviceIdentity(codeHash)
-        } catch (exception: Exception) {
-            val details = generateSequence<Throwable>(exception) { it.cause }
-                .mapNotNull { it.message }
-                .joinToString(" ")
-            if (details.contains("Codice di recupero non valido o già utilizzato", ignoreCase = true)) {
-                throw UserFacingException("Codice di recupero non valido o già utilizzato. Controlla il codice e riprova.")
-            }
-            throw exception
-        }
-        preferences.setDeviceId(deviceId)
-
-        val groups = groupRepository.groupsForDevice(deviceId)
-        val inviteCodes = groups.mapNotNull { it.inviteCode }.distinct()
-        preferences.replaceGroupCodes(inviteCodes)
-        val selectedCode = inviteCodes.firstOrNull()
-        if (selectedCode != null) {
-            preferences.setSelectedGroupCode(selectedCode)
-        } else {
-            preferences.clearSelectedGroupCode()
-        }
-        mutableState.update {
-            it.copy(
-                deviceId = deviceId,
-                savedGroupCodes = inviteCodes,
-                selectedGroupCode = selectedCode,
-                groups = groups,
-                boards = emptyMap(),
-                personalVotes = emptyList()
-            )
-        }
-
-        val replacementCode = DeviceRecoveryCode.generate()
-        identityRepository.registerRecoveryCode(
-            checkNotNull(DeviceRecoveryCode.hash(replacementCode))
-        )
-        mutableState.update { it.copy(recoveryCode = replacementCode) }
-        "Dispositivo ripristinato. Salva il nuovo codice di recupero."
+        requireAccount()
+        applyAccountProfile(accountRepository.updateAvatar(dataUri.takeIf { it.startsWith("data:") }))
+        "Avatar aggiornato."
     }
 
     // ---------------------------------------------------------------------------------------
     // Caricamento dati
     // ---------------------------------------------------------------------------------------
 
+    /** Avvio: mostra subito il profilo salvato e verifica la sessione dell'account. */
     private suspend fun bootstrap() {
+        if (!SupabaseClientProvider.isConfigured) {
+            mutableState.update { it.copy(isConfigured = false, isInitialLoading = false) }
+            return
+        }
         try {
-            val configured = SupabaseClientProvider.isConfigured
-            val deviceId = if (configured) authenticatedDeviceId() else preferences.getDeviceId().orEmpty()
             val nickname = preferences.nicknameFlow.first()
             val avatar = preferences.avatarUriFlow.first()
             val codes = preferences.joinedGroupCodesFlow.first().toList()
             val selected = preferences.selectedGroupCodeFlow.first()
             mutableState.update {
                 it.copy(
-                    isConfigured = configured,
-                    isInitialLoading = configured,
-                    deviceId = deviceId,
                     nickname = nickname,
                     avatar = avatar,
                     savedGroupCodes = codes,
                     selectedGroupCode = selected
                 )
             }
-            if (configured) refreshRequests.trySend(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (exception: Exception) {
+            // Senza i dati locali l'accesso resta possibile: i gruppi arrivano dal server.
+        }
+        checkSession()
+    }
+
+    /**
+     * Verifica la sessione Supabase salvata: se è collegata a un account apre l'app, altrimenti
+     * mostra accesso/registrazione. Gli errori di rete lasciano lo stato CHECKING con "Riprova",
+     * senza creare nuove sessioni che farebbero perdere l'identità della versione precedente.
+     */
+    private suspend fun checkSession() {
+        mutableState.update { it.copy(authStatus = AuthStatus.CHECKING, authError = null) }
+        try {
+            val storedSession = SupabaseClientProvider.storedSession()
+            val account = when (storedSession) {
+                StoredSession.ABSENT -> null
+                StoredSession.UNREACHABLE -> throw IOException("Supabase non raggiungibile.")
+                StoredSession.PRESENT -> accountRepository.currentAccount()
+            }
+            if (account != null) {
+                signIn(account)
+                refreshRequests.trySend(Unit)
+                return
+            }
+            // Un account salvato ma non più collegato (logout altrove o password cambiata) va rifatto.
+            val sessionExpired = preferences.getAccountUserId() != null
+            if (sessionExpired) preferences.clearAccount()
+            // Gruppi e voti della versione senza account si conservano solo dalla stessa sessione.
+            val legacyProfile = storedSession == StoredSession.PRESENT && preferences.hasLegacyProfile()
+            mutableState.update {
+                RanklyUiState(
+                    authStatus = AuthStatus.SIGNED_OUT,
+                    hasLegacyProfile = legacyProfile,
+                    isInitialLoading = false,
+                    // Il nickname della versione senza account è proposto nella registrazione.
+                    nickname = if (legacyProfile) it.nickname else "",
+                    outcome = if (sessionExpired) {
+                        OperationOutcome.Failure(UserAction.LOGIN, SESSION_EXPIRED_MESSAGE)
+                    } else {
+                        null
+                    }
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (exception: Exception) {
             mutableState.update {
-                it.copy(isInitialLoading = false, loadError = exception.toUserMessage("Impossibile leggere i dati locali."))
+                it.copy(authError = exception.toUserMessage("Impossibile verificare l'accesso."))
             }
         }
     }
 
+    /** Completa registrazione o accesso: salva l'account e prepara il caricamento dei suoi gruppi. */
+    private suspend fun signIn(account: AccountProfile) {
+        preferences.saveAccount(account)
+        val codes = preferences.joinedGroupCodesFlow.first().toList()
+        val selected = preferences.selectedGroupCodeFlow.first()
+        mutableState.update {
+            it.copy(
+                authStatus = AuthStatus.SIGNED_IN,
+                authError = null,
+                hasLegacyProfile = false,
+                isInitialLoading = true,
+                isRefreshing = false,
+                hasLoadedOnce = false,
+                loadError = null,
+                realtimeError = null,
+                deviceId = account.userId,
+                nickname = account.nickname,
+                avatar = account.avatarData.orEmpty(),
+                savedGroupCodes = codes,
+                selectedGroupCode = selected,
+                groups = emptyList(),
+                boards = emptyMap(),
+                personalVotes = emptyList()
+            )
+        }
+    }
+
+    /**
+     * Torna alla schermata di accesso eliminando i dati dell'account dal dispositivo.
+     * L'operazione in corso resta visibile finché [runAction] non ne pubblica l'esito.
+     */
+    private suspend fun signOutLocally() {
+        realtimeJob?.cancel()
+        realtimeJob = null
+        preferences.clearAccount()
+        mutableState.update {
+            RanklyUiState(
+                authStatus = AuthStatus.SIGNED_OUT,
+                isInitialLoading = false,
+                runningAction = it.runningAction
+            )
+        }
+    }
+
+    /**
+     * Carica i dati dell'account. L'elenco dei gruppi è quello delle partecipazioni su Supabase:
+     * comprende i gruppi aggiunti dalla PWA o da un altro telefono e perde quelli lasciati altrove.
+     * I codici salvati in DataStore sono solo una copia per l'avvio.
+     */
     private suspend fun loadData() {
+        if (mutableState.value.authStatus != AuthStatus.SIGNED_IN) return
         mutableState.update { it.copy(isRefreshing = true) }
         try {
-            val deviceId = authenticatedDeviceId()
-            val requestedCodes = preferences.joinedGroupCodesFlow.first()
-            val snapshot = loadSnapshot(deviceId, requestedCodes)
-            snapshot.missingCodes.forEach { preferences.removeGroupCode(it) }
+            val account = requireAccount()
+            val deviceId = account.userId
+            applyAccountProfile(account)
+            val localCodes = preferences.joinedGroupCodesFlow.first()
+            val accountGroups = groupRepository.groupsForMember(deviceId).filter { it.id != null }
+            val snapshot = loadSnapshot(deviceId, accountGroups)
+            // Logout o cambio di account durante il caricamento: i dati letti non vanno applicati.
+            if (!isSignedInAs(deviceId)) return
 
-            // Rilegge i codici: un gruppo creato o lasciato durante il caricamento non deve
-            // ricomparire o sparire in modo temporaneo.
+            // Rilegge i codici locali: un gruppo lasciato durante il caricamento non deve ricomparire
+            // e uno creato o raggiunto nel frattempo resta visibile finché il server non lo restituisce.
             val latestCodes = preferences.joinedGroupCodesFlow.first()
-            val groups = snapshot.groups.filter { it.inviteCode in latestCodes }
-            val boards = snapshot.boards.filterValues { it.group.inviteCode in latestCodes }
-            val codes = latestCodes.filterNot { it in snapshot.missingCodes }
+            val leftDuringLoad = localCodes - latestCodes
+            val addedDuringLoad = latestCodes - localCodes
+            val serverCodes = accountGroups.map { it.inviteCode }.toSet()
+            val codes = (serverCodes - leftDuringLoad) + addedDuringLoad
+            preferences.replaceGroupCodes(codes)
+            val boards = snapshot.boards.filterValues { it.group.inviteCode in codes }
 
             mutableState.update { state ->
+                val groups = accountGroups.filter { it.inviteCode in codes } +
+                    state.groups.filter { it.inviteCode in addedDuringLoad && it.inviteCode !in serverCodes }
                 val selected = state.selectedGroupCode?.takeIf { it in codes }
                     ?: groups.firstOrNull()?.inviteCode
                 state.copy(
@@ -512,17 +648,21 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                     hasLoadedOnce = true,
                     loadError = null,
                     deviceId = deviceId,
-                    savedGroupCodes = codes,
+                    savedGroupCodes = codes.toList(),
                     selectedGroupCode = selected,
                     groups = groups,
                     boards = boards,
                     personalVotes = snapshot.personalVotes
                 )
             }
-            healMemberships(deviceId, boards.values)
             startRealtime()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (expired: SessionExpiredException) {
+            signOutLocally()
+            mutableState.update {
+                it.copy(outcome = OperationOutcome.Failure(UserAction.LOGIN, SESSION_EXPIRED_MESSAGE))
+            }
         } catch (exception: Exception) {
             mutableState.update {
                 it.copy(
@@ -535,17 +675,12 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private class Snapshot(
-        val groups: List<FriendGroup>,
         val boards: Map<String, GroupBoard>,
-        val personalVotes: List<PersonalVote>,
-        val missingCodes: Set<String>
+        val personalVotes: List<PersonalVote>
     )
 
-    /** Carica in parallelo gruppi, soggetti, voti e membri con query filtrate per gruppo/dispositivo. */
-    private suspend fun loadSnapshot(deviceId: String, codes: Set<String>): Snapshot = coroutineScope {
-        val lookups = codes.map { code -> async { code to groupRepository.findByInviteCode(code) } }.awaitAll()
-        val groups = lookups.mapNotNull { it.second }.filter { it.id != null }.distinctBy { it.id }
-        val missingCodes = lookups.filter { it.second == null }.map { it.first }.toSet()
+    /** Carica in parallelo soggetti, voti e membri dei [groups] con query filtrate per gruppo/account. */
+    private suspend fun loadSnapshot(deviceId: String, groups: List<FriendGroup>): Snapshot = coroutineScope {
         val groupIds = groups.mapNotNull { it.id }
 
         val subjectsRequest = async { ratingRepository.subjectsForGroups(groupIds) }
@@ -587,7 +722,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
             )
         }.sortedByDescending { if (it.maxTotal > 0.0) it.total / it.maxTotal else 0.0 }
 
-        Snapshot(groups, boards, personalVotes, missingCodes)
+        Snapshot(boards, personalVotes)
     }
 
     private fun buildBoard(
@@ -619,18 +754,6 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
             myMembership = memberships.firstOrNull { it.deviceId == deviceId },
             totalVotes = ratings.size
         )
-    }
-
-    /**
-     * Registra in `group_members` i dispositivi entrati prima della tabella membri.
-     * Se tutti i voti esistenti dell'utente nel gruppo sono anonimi, resta anonimo.
-     */
-    private suspend fun healMemberships(deviceId: String, boards: Collection<GroupBoard>) {
-        boards.filter { it.myMembership == null && it.groupId.isNotBlank() }.forEach { board ->
-            val myRatings = board.ratingsBySubject.values.flatten().filter { it.deviceId == deviceId }
-            val anonymous = myRatings.isNotEmpty() && myRatings.all { it.isAnonymous }
-            bestEffort { groupRepository.upsertMember(membershipPayload(board.groupId, deviceId, anonymous)) }
-        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -673,7 +796,8 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * Esegue un'operazione utente: blocca i doppi invii, espone l'esito in [RanklyUiState.outcome]
-     * e in caso di successo richiede un nuovo caricamento.
+     * e in caso di successo richiede un nuovo caricamento. Se l'accesso non è più valido
+     * (logout da un altro dispositivo o password cambiata) torna alla schermata di accesso.
      */
     private fun runAction(action: UserAction, block: suspend () -> String) {
         if (mutableState.value.runningAction != null) return
@@ -683,6 +807,9 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                 OperationOutcome.Success(action, block())
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (expired: SessionExpiredException) {
+                signOutLocally()
+                OperationOutcome.Failure(action, SESSION_EXPIRED_MESSAGE)
             } catch (exception: Exception) {
                 OperationOutcome.Failure(action, exception.toUserMessage("Operazione non riuscita."))
             }
@@ -743,28 +870,6 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun saveNicknameIfProvided(nickname: String) {
-        val clean = nickname.trim().take(GroupRules.MAX_NICKNAME_LENGTH)
-        if (clean.isEmpty()) return
-        preferences.setNickname(clean)
-        mutableState.update { it.copy(nickname = clean) }
-    }
-
-    /** Aggiorna nickname e avatar in tutti i gruppi in cui l'utente non partecipa in forma anonima. */
-    private suspend fun syncProfileToGroups(): Boolean {
-        val deviceId = authenticatedDeviceId()
-        var allSynced = true
-        mutableState.value.boards.values
-            .filter { it.myMembership?.isAnonymous == false }
-            .forEach { board ->
-                val synced = bestEffort {
-                    groupRepository.upsertMember(membershipPayload(board.groupId, deviceId, anonymous = false))
-                } != null
-                if (!synced) allSynced = false
-            }
-        return allSynced
-    }
-
     private fun membershipPayload(groupId: String, deviceId: String, anonymous: Boolean): MembershipUpsert {
         val state = mutableState.value
         return MembershipUpsert(
@@ -777,16 +882,39 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    /** Verifica l'identità Supabase salvata; la registra solo al primo accesso del dispositivo. */
-    private suspend fun authenticatedDeviceId(): String {
-        val savedDeviceId = preferences.getDeviceId()
-        SupabaseClientProvider.requireAuthenticatedDeviceId(
-            allowAnonymousSignIn = savedDeviceId == null
-        )
-        val authenticatedId = identityRepository.currentDeviceId()
-        val deviceId = requireSameDeviceIdentity(savedDeviceId, authenticatedId)
-        if (savedDeviceId == null) preferences.setDeviceId(deviceId)
-        return deviceId
+    /**
+     * Verifica che la sessione Supabase sia ancora collegata all'account salvato sul dispositivo
+     * e restituisce il profilo aggiornato (nickname e avatar possono cambiare da un altro dispositivo).
+     * @throws SessionExpiredException se l'accesso non è più valido.
+     */
+    private suspend fun requireAccount(): AccountProfile {
+        val savedUserId = preferences.getAccountUserId() ?: throw SessionExpiredException()
+        when (SupabaseClientProvider.storedSession()) {
+            StoredSession.PRESENT -> Unit
+            StoredSession.UNREACHABLE -> throw IOException("Supabase non raggiungibile.")
+            StoredSession.ABSENT -> throw SessionExpiredException()
+        }
+        val account = accountRepository.currentAccount() ?: throw SessionExpiredException()
+        if (account.userId != savedUserId) throw SessionExpiredException()
+        return account
+    }
+
+    /** ID dell'account verificato: è il valore delle colonne `device_id` su Supabase. */
+    private suspend fun authenticatedDeviceId(): String = requireAccount().userId
+
+    /** Allinea nickname e avatar locali a quelli dell'account (fonte di verità su Supabase). */
+    private suspend fun applyAccountProfile(account: AccountProfile) {
+        val avatar = account.avatarData.orEmpty()
+        val state = mutableState.value
+        if (state.nickname == account.nickname && state.avatar == avatar) return
+        preferences.setNickname(account.nickname)
+        preferences.setAvatarUri(avatar)
+        mutableState.update { it.copy(nickname = account.nickname, avatar = avatar) }
+    }
+
+    private fun isSignedInAs(deviceId: String): Boolean {
+        val state = mutableState.value
+        return state.authStatus == AuthStatus.SIGNED_IN && state.deviceId == deviceId
     }
 
     /** Codice invito leggibile (niente 0/O/1/I) con riprova in caso di collisione sul vincolo UNIQUE. */
@@ -828,15 +956,10 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
 /** Errore di validazione con messaggio già pronto per l'utente. */
 private class UserFacingException(message: String) : Exception(message)
 
-internal fun requireSameDeviceIdentity(savedDeviceId: String?, authenticatedDeviceId: String): String {
-    if (savedDeviceId != null && savedDeviceId != authenticatedDeviceId) {
-        throw IllegalStateException(
-            "L'identità Supabase attiva non coincide con quella salvata sul dispositivo. " +
-                "Accesso bloccato per evitare una nuova identità."
-        )
-    }
-    return authenticatedDeviceId
-}
+private const val SESSION_EXPIRED_MESSAGE = "La sessione è scaduta: accedi di nuovo."
+
+/** La sessione non è più collegata all'account (logout da un altro dispositivo o password cambiata). */
+private class SessionExpiredException : Exception(SESSION_EXPIRED_MESSAGE)
 
 private val SCHEMA_ERROR_HINTS =
     listOf("schema cache", "does not exist", "pgrst200", "pgrst202", "pgrst204", "42703", "42p01")

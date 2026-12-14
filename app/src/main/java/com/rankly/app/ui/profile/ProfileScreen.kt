@@ -14,15 +14,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,13 +38,14 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.rankly.app.BuildConfig
 import com.rankly.app.data.local.ImageCodec
-import com.rankly.app.domain.GroupRules
+import com.rankly.app.domain.AccountRules
 import com.rankly.app.domain.ScoreFormat
 import com.rankly.app.ui.PersonalVote
 import com.rankly.app.ui.PreviewData
@@ -47,8 +53,8 @@ import com.rankly.app.ui.RanklyUiState
 import com.rankly.app.ui.components.BentoCard
 import com.rankly.app.ui.components.CircleIconButton
 import com.rankly.app.ui.components.EmptyState
-import com.rankly.app.ui.components.DeviceRecoveryPanel
 import com.rankly.app.ui.components.GhostButton
+import com.rankly.app.ui.components.PasswordField
 import com.rankly.app.ui.components.PoorksAvatar
 import com.rankly.app.ui.components.PoorksIcons
 import com.rankly.app.ui.components.PoorksTextField
@@ -62,8 +68,9 @@ import com.rankly.app.ui.theme.PoorksColors
 import com.rankly.app.ui.theme.PoorksTheme
 
 /**
- * Profilo (Zero-Login): avatar, nickname locale, ID dispositivo, statistiche personali e
- * "I miei voti" (inclusi quelli anonimi, contrassegnati dal badge "Voto Anonimo").
+ * Profilo dell'account: avatar, nickname univoco (salvato su Supabase e aggiornato in tutti i
+ * gruppi), statistiche personali, "I miei voti" (inclusi quelli anonimi, con badge "Voto Anonimo")
+ * e gestione dell'account (cambio password e uscita).
  */
 @Composable
 fun ProfileScreen(
@@ -75,8 +82,8 @@ fun ProfileScreen(
     onAddGroup: () -> Unit,
     onRefresh: () -> Unit,
     onMessage: (String) -> Unit,
-    onCreateRecoveryCode: () -> Unit,
-    onRestoreDevice: (String) -> Unit,
+    onChangePassword: (currentPassword: String, newPassword: String, confirmation: String) -> Unit,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
@@ -137,15 +144,18 @@ fun ProfileScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PoorksTextField(
                             value = nickname,
-                            onValueChange = { nickname = it.take(GroupRules.MAX_NICKNAME_LENGTH) },
-                            label = "Nickname locale",
-                            supportingText = "Usato nei prossimi voti non anonimi",
+                            onValueChange = { nickname = AccountRules.sanitizeNickname(it) },
+                            label = "Nickname",
+                            supportingText = "Univoco: ti identifica in tutti i gruppi",
                             modifier = Modifier.weight(1f)
                         )
                         CircleIconButton(
                             icon = Icons.Filled.Check,
                             contentDescription = "Salva nickname",
-                            onClick = { onSaveNickname(nickname) },
+                            onClick = {
+                                val error = AccountRules.validateNickname(nickname)
+                                if (error != null) onMessage(error) else onSaveNickname(nickname)
+                            },
                             enabled = !state.isSubmitting && nickname.trim() != state.nickname,
                             container = PoorksColors.Pink,
                             tint = PoorksColors.OnAccent
@@ -153,17 +163,17 @@ fun ProfileScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "ID dispositivo: ${state.deviceId.take(8)}…",
+                            text = "ID account: ${state.deviceId.take(8)}…",
                             color = PoorksColors.TextMuted,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall
                         )
                         CircleIconButton(
                             icon = PoorksIcons.Copy,
-                            contentDescription = "Copia ID dispositivo",
+                            contentDescription = "Copia ID account",
                             onClick = {
                                 clipboard.setText(AnnotatedString(state.deviceId))
-                                onMessage("ID dispositivo copiato.")
+                                onMessage("ID account copiato.")
                             }
                         )
                     }
@@ -191,11 +201,12 @@ fun ProfileScreen(
                 }
             }
         }
-        item(key = "device-recovery") {
-            DeviceRecoveryPanel(
+        item(key = "account") {
+            AccountCard(
+                nickname = state.nickname,
                 isSubmitting = state.isSubmitting,
-                onCreateCode = onCreateRecoveryCode,
-                onRestore = onRestoreDevice
+                onChangePassword = onChangePassword,
+                onLogout = onLogout
             )
         }
         item(key = "votes-title") {
@@ -246,6 +257,136 @@ fun ProfileScreen(
             }
         }
     }
+}
+
+/**
+ * Gestione dell'account: lo stesso nickname e la stessa password valgono per app Android e PWA.
+ * Il cambio password scollega gli altri dispositivi; l'uscita rimuove i dati da questo dispositivo.
+ */
+@Composable
+private fun AccountCard(
+    nickname: String,
+    isSubmitting: Boolean,
+    onChangePassword: (currentPassword: String, newPassword: String, confirmation: String) -> Unit,
+    onLogout: () -> Unit
+) {
+    var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
+    var confirmLogout by rememberSaveable { mutableStateOf(false) }
+
+    BentoCard(modifier = Modifier.fillMaxWidth()) {
+        SectionTitle(text = "Account")
+        Text(
+            text = "Accedi come $nickname con la tua password dall'app Android o dalla versione web: " +
+                "gruppi, voti e ruoli ti seguono su ogni dispositivo.",
+            color = PoorksColors.TextSecondary,
+            style = MaterialTheme.typography.bodySmall
+        )
+        GhostButton(
+            text = "Cambia password",
+            onClick = { showPasswordDialog = true },
+            enabled = !isSubmitting,
+            icon = Icons.Filled.Lock,
+            modifier = Modifier.fillMaxWidth()
+        )
+        GhostButton(
+            text = "Esci dall'account",
+            onClick = { confirmLogout = true },
+            enabled = !isSubmitting,
+            icon = Icons.AutoMirrored.Filled.ExitToApp,
+            color = PoorksColors.Error,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    if (showPasswordDialog) {
+        ChangePasswordDialog(
+            onDismiss = { showPasswordDialog = false },
+            onConfirm = { current, newPassword, confirmation ->
+                showPasswordDialog = false
+                onChangePassword(current, newPassword, confirmation)
+            }
+        )
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLogout = false
+                    onLogout()
+                }) { Text("Esci", color = PoorksColors.Error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) { Text("Annulla", color = PoorksColors.TextSecondary) }
+            },
+            title = { Text("Uscire dall'account?") },
+            text = {
+                Text("Gruppi e voti restano salvati sull'account: per ritrovarli ti serviranno nickname e password.")
+            },
+            containerColor = PoorksColors.Card,
+            titleContentColor = PoorksColors.TextPrimary,
+            textContentColor = PoorksColors.TextSecondary
+        )
+    }
+}
+
+/** Dialog di cambio password con validazione locale; la password attuale è verificata dal database. */
+@Composable
+private fun ChangePasswordDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (currentPassword: String, newPassword: String, confirmation: String) -> Unit
+) {
+    // Le password restano solo in memoria (niente rememberSaveable).
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Cambia password") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PasswordField(
+                    value = currentPassword,
+                    onValueChange = { currentPassword = it.take(AccountRules.MAX_PASSWORD_LENGTH) },
+                    label = "Password attuale"
+                )
+                PasswordField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it.take(AccountRules.MAX_PASSWORD_LENGTH) },
+                    label = "Nuova password",
+                    supportingText = "Almeno ${AccountRules.MIN_PASSWORD_LENGTH} caratteri."
+                )
+                PasswordField(
+                    value = confirmation,
+                    onValueChange = { confirmation = it.take(AccountRules.MAX_PASSWORD_LENGTH) },
+                    label = "Conferma nuova password",
+                    imeAction = ImeAction.Done
+                )
+                error?.let { message ->
+                    Text(text = message, color = PoorksColors.Error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                error = if (currentPassword.isEmpty()) {
+                    "Inserisci la password attuale."
+                } else {
+                    AccountRules.validatePassword(newPassword, confirmation)
+                }
+                if (error == null) onConfirm(currentPassword, newPassword, confirmation)
+            }) { Text("Aggiorna", color = PoorksColors.Pink) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annulla", color = PoorksColors.TextSecondary) }
+        },
+        containerColor = PoorksColors.Card,
+        titleContentColor = PoorksColors.TextPrimary,
+        textContentColor = PoorksColors.TextSecondary
+    )
 }
 
 @Composable
@@ -331,8 +472,8 @@ private fun ProfilePreview() {
             onAddGroup = {},
             onRefresh = {},
             onMessage = {},
-            onCreateRecoveryCode = {},
-            onRestoreDevice = {}
+            onChangePassword = { _, _, _ -> },
+            onLogout = {}
         )
     }
 }

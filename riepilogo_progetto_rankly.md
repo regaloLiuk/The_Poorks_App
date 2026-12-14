@@ -18,7 +18,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Client / Framework** | Flutter | Flutter | **Android Nativo (Kotlin + Jetpack Compose)** | Natività totale, integrazione diretta con Gradle e test immediato su più AVD. |
 | **Database** | Firebase / Supabase | MongoDB + Node.js API | **Supabase (PostgreSQL)** | Struttura relazionale familiare, zero codice backend, SDK Kotlin nativo e sync Realtime. |
-| **Autenticazione** | Standard | Zero-Login (`device_info_plus`) | **Zero-Login (UUID + Jetpack DataStore)** | Attrito zero al primo avvio: identificazione tramite UUID locale + nickname opzionale. |
+| **Autenticazione** | Standard | Zero-Login (UUID + Jetpack DataStore) | **Account leggero: nickname univoco + password** (hash bcrypt su Supabase, sessione anonima solo come trasporto) | Lo zero-login perdeva identità, voti e ruolo di Amministratore a ogni reinstallazione (es. aggiornamento dell'APK) e separava app Android e PWA: con l'account l'utente rientra ovunque, senza email. |
 | **Motore di Voto** | Media $(Cat_1 + Cat_2)/2 + Bonus$ | Somma $0\text{--}11$ a due categorie fisse | **Media di 1–5 categorie su scala configurabile + bonus configurabili fuori media** | Ogni gruppo sceglie categorie, scala e bonus; i bonus restano "lode" e non diluiscono il voto. |
 | **Identità visiva** | — | Dark Bento lime/viola | **Dark-First Bento con la palette del logo** (navy, rosa, oro/arancio) | Coerenza con il nome *The Poorks App* e con l'icona del maialino. |
 
@@ -47,8 +47,13 @@ Nelle classifiche di gruppo il punteggio di un soggetto è la **media aritmetica
 
 ### D. Social Notes Wall, Membri & Anonimato
 * **Pagina di Riepilogo:** Totale medio del gruppo, medie per categoria, frequenza dei bonus, il proprio voto e la lista cronologica delle note (max 280 caratteri, disattivabili dall'Amministratore).
-* **Voto anonimo:** il nome è oscurato (*"Utente Anonimo"*, avatar generico) e su database resta solo il `device_id` (mai il nickname) per consentire l'upsert e le statistiche personali.
-* **Membri (`group_members`):** chi crea o entra in un gruppo viene registrato con nickname e avatar (miniatura condivisa); chi entra "come votante anonimo" non condivide né nickname né avatar e vota in anonimo di default.
+* **Voto anonimo:** il nome è oscurato (*"Utente Anonimo"*, avatar generico) e su database resta solo il `device_id` (ID dell'account, mai il nickname) per consentire l'upsert e le statistiche personali.
+* **Membri (`group_members`):** chi crea o entra in un gruppo viene registrato con il nickname univoco e l'avatar dell'account (imposti dal database); chi entra "come votante anonimo" non condivide né nickname né avatar e vota in anonimo di default. Le partecipazioni sono anche l'elenco dei gruppi dell'account su ogni dispositivo.
+
+### E. Account
+* **Registrazione e accesso** con nickname univoco (3–30 caratteri tra lettere, numeri, `.`, `_`, `-`, senza distinzione tra maiuscole e minuscole) e password (8–64 caratteri), su app Android e PWA. Il nickname si cambia dal Profilo restando univoco e viene aggiornato in gruppi e note.
+* **Sicurezza:** password solo come hash bcrypt nella tabella interna `user_accounts`; RPC `SECURITY DEFINER`; limite dei tentativi per sessione e per account (la prima prova di una sessione è sempre consentita, così il proprietario non può essere bloccato da altri); il cambio password scollega gli altri dispositivi.
+* **Migrazione:** la registrazione conserva gruppi e voti della sessione della versione senza account oppure li importa con il vecchio codice di recupero.
 
 ---
 
@@ -60,6 +65,7 @@ Lo script `supabase/schema.sql` è idempotente e migra automaticamente un databa
 2. **`subject_instances`**: `id`, `group_id`, `name`, `subtitle`, `subject_type` (`REAL` | `FICTIONAL`), `created_by_device_id`, `created_at`.
 3. **`ratings`**: `id`, `subject_instance_id`, `device_id`, `author_nickname` (NULL se anonimo), `is_anonymous`, `scores` (JSONB allineato alle categorie), `awarded_bonuses` (JSONB con gli indici), `note`, `updated_at`; vincolo `UNIQUE (subject_instance_id, device_id)` per l'upsert.
 4. **`group_members`**: `group_id`, `device_id`, `nickname`, `avatar_data`, `is_anonymous`, `joined_at`, `updated_at`; chiave primaria `(group_id, device_id)`.
+5. **Account (interne, solo via RPC)**: `user_accounts` (`user_id`, `nickname` univoco, `password_hash`, `avatar_data`), `device_auth_links` (sessione anonima → account), `account_login_attempts` e `device_recovery_codes` (solo per importare profili della versione senza account).
 
 La vista `group_leaderboard_view` della v1 è stata rimossa: classifiche e medie sono calcolate nell'app.
 
@@ -67,17 +73,17 @@ La vista `group_leaderboard_view` della v1 è stata rimossa: classifiche e medie
 
 ## 5. Stato Attuale del Progetto
 
-* **Gradle Kotlin DSL** con version catalog: Kotlin 2.1, Compose BOM (Material 3 + icone core), DataStore, Kotlinx Serialization, `supabase-kt` (Postgrest + Realtime), JUnit per i test di dominio.
+* **Gradle Kotlin DSL** con version catalog: Kotlin 2.1, Compose BOM (Material 3 + icone core), DataStore, Kotlinx Serialization, `supabase-kt` (Auth + Postgrest + Realtime), JUnit per i test di dominio.
 * **Dominio:** `ScoreEngine` (formula, arrotondamento al passo, statistiche, classifica), `GroupRules` (validazione e blocco struttura), `MemberResolver` (membri e anonimato), formattatori in italiano.
 * **Dati:** repository con query sempre filtrate (`eq` / `isIn`), upsert su voti e membri, `ImageCodec` per miniature di avatar e logo leggibili da tutti i membri e persistenti dopo il riavvio.
 * **ViewModel:** unico `StateFlow<RanklyUiState>`, ricariche serializzate e accorpate, esiti delle operazioni consumabili (snackbar + navigazione), Realtime con chiusura corretta del canale.
-* **UI (Dark-First Bento, palette del logo):** onboarding/creazione gruppo con editor di categorie, scala e bonus; Dashboard con podio, statistiche, ricerca e filtri; Da votare; Pagina Voto con totale live e Social Notes Wall; riepilogo soggetto con medie ed eliminazione (Admin); Gruppo con codice copiabile/condivisibile, regole, membri e partecipazione anonima; Profilo con statistiche e "I miei voti". Edge-to-edge, gestione tastiera e preview con dati mock.
+* **UI (Dark-First Bento, palette del logo):** accesso/registrazione con account (anche importazione del profilo della versione precedente); onboarding/creazione gruppo con editor di categorie, scala e bonus; Dashboard con podio, statistiche, ricerca e filtri; Da votare; Pagina Voto con totale live e Social Notes Wall; riepilogo soggetto con medie ed eliminazione (Admin); Gruppo con codice copiabile/condivisibile, regole, membri e partecipazione anonima; Profilo con nickname univoco, cambio password, uscita, statistiche e "I miei voti". Edge-to-edge, gestione tastiera e preview con dati mock.
 
 Per eseguire le operazioni remote servono `SUPABASE_URL` e `SUPABASE_ANON_KEY` in `local.properties` (vedi `local.properties.example`). Il repository non contiene credenziali.
 
 ---
 
 ## 6. Prossimi Passi Consigliati per lo Sviluppo
-1. **Configurazione Supabase:** eseguire `supabase/schema.sql`, impostare le credenziali locali e definire policy RLS coerenti con l'identità zero-login.
+1. **Configurazione Supabase:** eseguire `supabase/schema.sql` (account, RPC e policy RLS basate sull'account collegato alla sessione) e impostare le credenziali locali.
 2. **Verifica Multi-Emulatore:** due AVD nello stesso gruppo per verificare creazione, upsert, anonimato, note, blocco della struttura e aggiornamento Realtime.
 3. **Evoluzioni:** rigenerazione del codice invito, rimozione membri da parte dell'Amministratore, immagini dei soggetti.

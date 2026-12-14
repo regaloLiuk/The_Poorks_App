@@ -1,8 +1,9 @@
-import type { Profile } from "./types";
+import type { AccountProfile, Profile } from "./types";
 
 const PROFILE_KEY = "the-poorks-profile";
 const GROUPS_KEY = "the-poorks-group-codes";
 
+/** Profilo salvato nel browser: account attivo oppure profilo della versione senza account. */
 export function loadProfile(): Profile | null {
   const raw = localStorage.getItem(PROFILE_KEY);
   if (!raw) return null;
@@ -14,6 +15,7 @@ export function loadProfile(): Profile | null {
       deviceId: profile.deviceId,
       nickname: profile.nickname,
       anonymous: profile.anonymous === true,
+      account: profile.account === true,
     };
   } catch {
     localStorage.removeItem(PROFILE_KEY);
@@ -25,14 +27,28 @@ export function saveProfile(profile: Profile): void {
   localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
 }
 
-export function ensureProfile(nickname: string, anonymous: boolean, deviceId: string): Profile {
-  const profile = {
-    deviceId,
-    nickname: nickname.trim(),
-    anonymous,
+/**
+ * Salva l'account dopo registrazione o accesso. I gruppi salvati appartengono all'identità
+ * precedente: se l'account è diverso vengono rimossi (quelli dell'account arrivano da Supabase).
+ */
+export function saveAccountProfile(account: AccountProfile): Profile {
+  const previous = loadProfile();
+  const sameIdentity = previous?.deviceId === account.user_id;
+  if (!sameIdentity) localStorage.removeItem(GROUPS_KEY);
+  const profile: Profile = {
+    deviceId: account.user_id,
+    nickname: account.nickname,
+    anonymous: sameIdentity && previous?.anonymous === true,
+    account: true,
   };
   saveProfile(profile);
   return profile;
+}
+
+/** Logout: rimuove profilo e gruppi salvati nel browser. */
+export function clearAccountProfile(): void {
+  localStorage.removeItem(PROFILE_KEY);
+  localStorage.removeItem(GROUPS_KEY);
 }
 
 export function loadGroupCodes(): string[] {
@@ -49,4 +65,10 @@ export function addGroupCode(code: string): void {
   const codes = new Set(loadGroupCodes());
   codes.add(normalized);
   localStorage.setItem(GROUPS_KEY, JSON.stringify([...codes]));
+}
+
+/** Allinea i codici salvati ai gruppi dell'account letti da Supabase. */
+export function replaceGroupCodes(codes: string[]): void {
+  const normalized = new Set(codes.map((code) => code.trim().toUpperCase()).filter(Boolean));
+  localStorage.setItem(GROUPS_KEY, JSON.stringify([...normalized]));
 }

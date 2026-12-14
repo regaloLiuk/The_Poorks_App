@@ -2,7 +2,7 @@
 
 > **Valuta personaggi iconici e persone reali, crea classifiche con i tuoi amici e scopri chi conquista la lode.**
 
-**The Poorks App** (nome in codice *Rankly*, package `com.rankly.app`) è un'applicazione Android nativa che trasforma le discussioni tra amici su serie TV, film, cultura pop e persone reali in classifiche dinamiche e condivise. Niente registrazioni né password: crei un gruppo, condividi il codice invito e inizi subito a votare.
+**The Poorks App** (nome in codice *Rankly*, package `com.rankly.app`) è un'applicazione Android nativa che trasforma le discussioni tra amici su serie TV, film, cultura pop e persone reali in classifiche dinamiche e condivise. Bastano un nickname e una password: crei un gruppo, condividi il codice invito e inizi subito a votare, ritrovando tutto su ogni dispositivo.
 
 ## PWA per iPhone e browser
 
@@ -12,7 +12,7 @@ La versione web installabile è disponibile nella cartella [`pwa/`](pwa/) e vien
 https://regaloLiuk.github.io/The_Poorks_App/
 ```
 
-Su iPhone apri l'indirizzo in Safari, premi **Condividi** e scegli **Aggiungi alla schermata Home**. La PWA usa lo stesso progetto Supabase dell'app Android: gruppi, soggetti, votazioni e note sono condivisi. L'identità resta locale al browser, quindi Android e iPhone dello stesso utente vengono trattati come dispositivi diversi.
+Su iPhone apri l'indirizzo in Safari, premi **Condividi** e scegli **Aggiungi alla schermata Home**. La PWA usa lo stesso progetto Supabase e lo stesso account dell'app Android: accedendo con nickname e password ritrovi gruppi, voti e ruoli (Amministratore o Valutatore) su qualsiasi dispositivo.
 
 Per configurare la distribuzione:
 
@@ -34,7 +34,8 @@ Il link punta sempre alla build più recente pubblicata automaticamente da GitHu
 
 ## Funzionalità Principali
 
-* **Primo Avvio:** profilo locale (nickname + avatar) e scelta tra **creare un gruppo** o **unirsi con codice invito**, anche come votante anonimo.
+* **Account (app e PWA):** registrazione e accesso con **nickname univoco** (3–30 caratteri tra lettere, numeri, punto, trattino e underscore; maiuscole e minuscole non contano) e **password** (8–64 caratteri, salvata solo come hash bcrypt su Supabase). Lo stesso account funziona su Android, iPhone e browser; il nickname si può cambiare dal Profilo e resta sempre univoco.
+* **Primo Accesso:** se l'account non ha ancora gruppi si sceglie tra **creare un gruppo** o **unirsi con codice invito**, anche come votante anonimo.
 * **Creazione Gruppo (Amministratore):** nome, logo, **numero e nomi delle categorie (1–5)**, **scala di voto** (da 0 a un massimo tra 1 e 100, passo 0,5 o 1), **bonus (0–3) con nome e valore** e commenti attivabili.
 * **Motore di voto:**
   * **Voto** = somma delle categorie.
@@ -51,8 +52,8 @@ Il link punta sempre alla build più recente pubblicata automaticamente da GitHu
   2. **Da votare:** soggetti non ancora votati, con badge contatore.
   3. **`+` centrale:** l'Amministratore propone un soggetto; il Valutatore apre il primo soggetto da votare.
   4. **Gruppo:** codice invito copiabile/condivisibile, regole di voto, membri, partecipazione anonima, gestione (Admin).
-  5. **Profilo:** nickname, avatar, ID dispositivo, statistiche e "I miei voti" (inclusi quelli anonimi).
-* **Recupero dispositivo:** codice segreto monouso, mostrato una sola volta e conservato solo come hash su Supabase; dopo il ripristino viene generato un nuovo codice.
+  5. **Profilo:** nickname univoco, avatar, ID account, cambio password, uscita dall'account, statistiche e "I miei voti" (inclusi quelli anonimi).
+* **Migrazione dalla versione senza account:** chi aggiorna l'app senza perdere la sessione crea l'account e conserva gruppi, voti e ruolo di Amministratore; chi aveva salvato un **codice di recupero** può inserirlo nella registrazione per importare il vecchio profilo anche dopo una reinstallazione.
 * **Pagina Voto & Social Notes Wall:** slider per ogni categoria, bonus, totale live, nota (max 280 caratteri), voto anonimo e bacheca note del gruppo.
 * **Aggiornamenti in tempo reale** tramite Supabase Realtime.
 
@@ -90,7 +91,7 @@ The_Poorks_App/
     │   └── ui/
     │       ├── theme/                 # Colori, tipografia, forme (PoorksTheme)
     │       ├── components/            # Card Bento, badge, avatar, input, stati
-    │       ├── dashboard/  pending/  rating/  group/  onboarding/  profile/
+    │       ├── auth/  dashboard/  pending/  rating/  group/  onboarding/  profile/
     │       ├── MainNavigation.kt      # Route salvabili + Bottom Bar
     │       ├── RanklyRootScreen.kt    # Radice, navigazione ed esiti
     │       └── RanklyViewModel.kt     # Stato unico, caricamento, Realtime, azioni
@@ -103,10 +104,16 @@ The_Poorks_App/
 
 1. **Configura Supabase:**
    * Crea un progetto su [Supabase](https://supabase.com).
-   * In **Authentication → Providers** abilita **Anonymous Sign-ins**. Rankly usa una sessione anonima verificata da Supabase per identificare il dispositivo senza account o password.
-   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members` e quelle interne per il recupero, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app. Rieseguilo anche dopo aggiornamenti alle policy. Se compare `new row violates row-level security policy for table subject_instances`, controlla che la policy `subjects_insert_admin` sia aggiornata e che l'ID dispositivo del Profilo coincida con `created_by_device_id` del gruppo: la policy richiede entrambe le condizioni.
-   * Lo script configura RLS per consentire ai membri di leggere il proprio gruppo, agli amministratori di gestire gruppo e soggetti e a ogni utente anonimo autenticato di modificare solo i propri membri e voti.
-   * Prima di reinstallare l'app, apri **Profilo → Recupero dispositivo → Genera o rinnova codice** e salvalo fuori dal telefono. Dopo la reinstallazione, scegli **Ho un codice di recupero** nella schermata iniziale e salva il nuovo codice mostrato. Il codice precedente diventa inutilizzabile; senza un codice salvato non è possibile ricostruire l'identità cancellata dal dispositivo.
+   * In **Authentication → Providers** abilita **Anonymous Sign-ins**: ogni app o browser usa una sessione anonima solo come canale tecnico, che il database collega all'account dopo registrazione o accesso con nickname e password (non servono email né conferme).
+   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, la tabella interna `user_accounts` (password con hash bcrypt tramite `pgcrypto`) e le RPC dell'account, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app. Rieseguilo anche dopo aggiornamenti alle policy. Se compare `new row violates row-level security policy for table subject_instances`, controlla che la policy `subjects_insert_admin` sia aggiornata e che l'ID account del Profilo coincida con `created_by_device_id` del gruppo: la policy richiede entrambe le condizioni.
+   * Lo script configura RLS per consentire ai membri di leggere il proprio gruppo, agli amministratori di gestire gruppo e soggetti e a ogni account di modificare solo i propri membri e voti. Una sessione che non ha effettuato l'accesso non vede alcun dato; nickname e avatar mostrati nei gruppi sono sempre quelli dell'account.
+   * **Aggiornamento dalla versione senza account:** esegui lo script prima di distribuire la nuova app e la nuova PWA. Al primo avvio chi ha ancora la sessione precedente sceglie **Crea account** e conserva gruppi e voti; chi ha reinstallato l'app può importarli inserendo nella registrazione il **codice di recupero** salvato in precedenza. Le versioni precedenti dell'app smettono di funzionare dopo l'esecuzione dello script.
+   * **Password dimenticata:** non essendoci email, la password si reimposta dall'SQL Editor (l'utente potrà poi cambiarla dal Profilo):
+     ```sql
+     UPDATE public.user_accounts
+     SET password_hash = extensions.crypt('NuovaPassword123', extensions.gen_salt('bf', 10))
+     WHERE lower(nickname) = lower('nickname-utente');
+     ```
 2. **Configura le chiavi:**
    * Copia `local.properties.example` in `local.properties` nella root del progetto e inserisci i valori del tuo progetto:
      ```properties

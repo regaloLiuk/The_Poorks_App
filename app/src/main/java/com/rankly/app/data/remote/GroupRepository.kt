@@ -7,6 +7,7 @@ import com.rankly.app.domain.model.GroupUpdate
 import com.rankly.app.domain.model.MembershipUpsert
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,16 +17,6 @@ import kotlinx.serialization.json.put
  */
 class GroupRepository {
     private val client get() = SupabaseClientProvider.requireClient()
-
-    /** Cerca un gruppo già associato al dispositivo tramite il codice salvato localmente. */
-    suspend fun findByInviteCode(code: String): FriendGroup? =
-        client.from(GROUPS)
-            .select {
-                filter { eq("invite_code", code.trim().uppercase()) }
-                limit(1)
-            }
-            .decodeList<FriendGroup>()
-            .firstOrNull()
 
     /**
      * Entra in un gruppo tramite una RPC SECURITY DEFINER: il codice invito può essere verificato
@@ -49,7 +40,7 @@ class GroupRepository {
             }
         ).decodeAs()
 
-    /** Gruppi per id: servono per mostrare i voti personali dati in gruppi già lasciati. */
+    /** Gruppi per id: partecipazioni dell'account e voti personali dati in gruppi già lasciati. */
     suspend fun findByIds(ids: Collection<String>): List<FriendGroup> {
         if (ids.isEmpty()) return emptyList()
         return client.from(GROUPS)
@@ -57,16 +48,20 @@ class GroupRepository {
             .decodeList()
     }
 
-    /** Recupera i gruppi associati all'identità ripristinata, inclusi quelli amministrati. */
-    suspend fun groupsForDevice(deviceId: String): List<FriendGroup> {
-        val memberships = client.from(MEMBERS)
-            .select { filter { eq("device_id", deviceId) } }
+    /**
+     * Gruppi in cui l'account è registrato come membro, compresi quelli aggiunti da altri
+     * dispositivi (app o PWA): così l'elenco è lo stesso ovunque si acceda. Della tabella membri
+     * si leggono solo le colonne necessarie, senza scaricare gli avatar.
+     */
+    suspend fun groupsForMember(deviceId: String): List<FriendGroup> {
+        val groupIds = client.from(MEMBERS)
+            .select(columns = Columns.list("group_id", "device_id")) {
+                filter { eq("device_id", deviceId) }
+            }
             .decodeList<GroupMembership>()
-        val joinedGroups = findByIds(memberships.map { it.groupId })
-        val ownedGroups = client.from(GROUPS)
-            .select { filter { eq("created_by_device_id", deviceId) } }
-            .decodeList<FriendGroup>()
-        return (joinedGroups + ownedGroups).distinctBy { it.id }
+            .map { it.groupId }
+            .distinct()
+        return findByIds(groupIds)
     }
 
     suspend fun create(insert: GroupInsert): FriendGroup =
@@ -91,7 +86,7 @@ class GroupRepository {
             .decodeList()
     }
 
-    /** Registra o aggiorna la partecipazione del dispositivo (upsert su `group_id, device_id`). */
+    /** Registra o aggiorna la partecipazione dell'account (upsert su `group_id, device_id`). */
     suspend fun upsertMember(member: MembershipUpsert) {
         client.from(MEMBERS).upsert(member) {
             onConflict = "group_id,device_id"

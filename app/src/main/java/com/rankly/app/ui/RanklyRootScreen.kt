@@ -42,9 +42,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rankly.app.domain.model.RatingFormMode
+import com.rankly.app.ui.auth.AuthScreen
 import com.rankly.app.ui.components.BannerTone
 import com.rankly.app.ui.components.BrandLogo
-import com.rankly.app.ui.components.DeviceRecoveryCodeDialog
 import com.rankly.app.ui.components.ErrorState
 import com.rankly.app.ui.components.InlineBanner
 import com.rankly.app.ui.components.LoadingState
@@ -62,9 +62,9 @@ import com.rankly.app.ui.theme.PoorksColors
 import kotlinx.coroutines.launch
 
 /**
- * Radice dell'app: sceglie tra configurazione mancante, caricamento iniziale, primo avvio,
- * errore bloccante e app principale (tab + stack di destinazioni), e mostra gli esiti delle
- * operazioni come snackbar.
+ * Radice dell'app: sceglie tra configurazione mancante, verifica dell'accesso, accesso/registrazione,
+ * caricamento iniziale, account senza gruppi, errore bloccante e app principale (tab + stack di
+ * destinazioni), e mostra gli esiti delle operazioni come snackbar.
  */
 @Composable
 fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
@@ -120,19 +120,20 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                     selectedTabIndex = MainTab.Dashboard.ordinal
                 }
                 UserAction.DELETE_SUBJECT -> removeRoutes { it is Route.Detail || it is Route.Rate }
-                UserAction.CREATE_RECOVERY_CODE -> Unit
-                UserAction.RESTORE_DEVICE -> {
+                // Accesso, registrazione e uscita cambiano account: si riparte dalla Classifica.
+                UserAction.REGISTER, UserAction.LOGIN, UserAction.LOGOUT -> {
                     removeRoutes { true }
                     selectedTabIndex = MainTab.Dashboard.ordinal
                 }
-                UserAction.UPDATE_PROFILE, UserAction.UPDATE_MEMBERSHIP -> Unit
+                UserAction.CHANGE_PASSWORD, UserAction.UPDATE_PROFILE, UserAction.UPDATE_MEMBERSHIP -> Unit
             }
         }
         showMessage(outcome.message)
         viewModel.consumeOutcome()
     }
 
-    val showingMainApp = state.isConfigured && !state.isInitialLoading && !state.needsOnboarding &&
+    val showingMainApp = state.isConfigured && state.authStatus == AuthStatus.SIGNED_IN &&
+        !state.isInitialLoading && !state.needsOnboarding &&
         (state.hasLoadedOnce || state.loadError == null)
     BackHandler(enabled = showingMainApp && (backStack.isNotEmpty() || selectedTab != MainTab.Dashboard)) {
         if (backStack.isNotEmpty()) {
@@ -153,6 +154,20 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                 message = "Inserisci SUPABASE_URL e SUPABASE_ANON_KEY in local.properties ed esegui supabase/schema.sql, poi ricompila l'app.",
                 modifier = Modifier.statusBarsPadding()
             )
+            state.authStatus == AuthStatus.CHECKING && state.authError != null -> ErrorState(
+                title = "Impossibile verificare l'accesso",
+                message = state.authError.orEmpty(),
+                onAction = viewModel::retrySessionCheck,
+                modifier = Modifier.statusBarsPadding()
+            )
+            state.authStatus == AuthStatus.CHECKING -> SplashState()
+            state.authStatus == AuthStatus.SIGNED_OUT -> AuthScreen(
+                hasLegacyProfile = state.hasLegacyProfile,
+                legacyNickname = state.nickname,
+                isSubmitting = state.isSubmitting,
+                onLogin = viewModel::login,
+                onRegister = viewModel::register
+            )
             state.isInitialLoading -> SplashState()
             state.needsOnboarding -> GroupSetupScreen(
                 nickname = state.nickname,
@@ -163,9 +178,7 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                 onCreate = viewModel::createGroup,
                 onJoin = viewModel::joinGroup,
                 onMessage = showMessage,
-                isRecoverySubmitting = state.isSubmitting,
-                onCreateRecoveryCode = viewModel::createRecoveryCode,
-                onRestoreDevice = viewModel::restoreDevice
+                onLogout = viewModel::logout
             )
             !state.hasLoadedOnce && state.loadError != null -> ErrorState(
                 title = "Impossibile caricare i gruppi",
@@ -276,23 +289,12 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                                 onAvatarPicked = viewModel::saveAvatar,
                                 onCreate = viewModel::createGroup,
                                 onJoin = viewModel::joinGroup,
-                                onMessage = showMessage,
-                                isRecoverySubmitting = state.isSubmitting,
-                                onCreateRecoveryCode = viewModel::createRecoveryCode,
-                                onRestoreDevice = viewModel::restoreDevice
+                                onMessage = showMessage
                             )
                         }
                     }
                 }
             }
-        }
-
-        state.recoveryCode?.let { code ->
-            DeviceRecoveryCodeDialog(
-                code = code,
-                onDismiss = viewModel::consumeRecoveryCode,
-                onMessage = showMessage
-            )
         }
 
         SnackbarHost(
@@ -407,8 +409,8 @@ private fun MainApp(
                             onAddGroup = { navigate(Route.AddGroup) },
                             onRefresh = viewModel::refresh,
                             onMessage = showMessage,
-                            onCreateRecoveryCode = viewModel::createRecoveryCode,
-                            onRestoreDevice = viewModel::restoreDevice
+                            onChangePassword = viewModel::changePassword,
+                            onLogout = viewModel::logout
                         )
                     }
                 }
