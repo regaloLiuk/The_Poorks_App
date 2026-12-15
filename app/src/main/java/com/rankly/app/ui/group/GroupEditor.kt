@@ -30,6 +30,7 @@ import com.rankly.app.domain.ScoreFormat
 import com.rankly.app.domain.model.BonusDefinition
 import com.rankly.app.domain.model.FriendGroup
 import com.rankly.app.domain.model.GroupDraft
+import com.rankly.app.domain.model.SubjectType
 import com.rankly.app.ui.components.BentoCard
 import com.rankly.app.ui.components.ChoicePill
 import com.rankly.app.ui.components.CircleIconButton
@@ -51,6 +52,9 @@ import com.rankly.app.ui.theme.PoorksColors
 class GroupEditorState(
     name: String,
     logo: String?,
+    subjectType: SubjectType,
+    allowAnonymousRatings: Boolean,
+    countAnonymousInResults: Boolean,
     categories: List<String>,
     scoreMaxText: String,
     scoreStep: Double,
@@ -59,6 +63,9 @@ class GroupEditorState(
 ) {
     var name by mutableStateOf(name)
     var logo by mutableStateOf(logo)
+    var subjectType by mutableStateOf(subjectType)
+    var allowAnonymousRatings by mutableStateOf(allowAnonymousRatings)
+    var countAnonymousInResults by mutableStateOf(countAnonymousInResults)
     val categories = categories.toMutableStateList()
     var scoreMaxText by mutableStateOf(scoreMaxText)
     var scoreStep by mutableDoubleStateOf(scoreStep)
@@ -71,6 +78,9 @@ class GroupEditorState(
     fun toDraft(): GroupDraft = GroupDraft(
         name = name,
         logo = logo,
+        subjectType = subjectType,
+        allowAnonymousRatings = allowAnonymousRatings,
+        countAnonymousInResults = countAnonymousInResults,
         categories = categories.toList(),
         scoreMax = scoreMax,
         scoreStep = scoreStep,
@@ -84,6 +94,9 @@ class GroupEditorState(
             GroupEditorState(
                 name = "",
                 logo = null,
+                subjectType = SubjectType.FICTIONAL,
+                allowAnonymousRatings = true,
+                countAnonymousInResults = true,
                 categories = listOf("", ""),
                 scoreMaxText = "10",
                 scoreStep = 0.5,
@@ -94,6 +107,9 @@ class GroupEditorState(
             GroupEditorState(
                 name = group.name,
                 logo = group.logoUri,
+                subjectType = group.subjectType,
+                allowAnonymousRatings = group.allowAnonymousRatings,
+                countAnonymousInResults = group.countAnonymousInResults,
                 categories = group.categories,
                 scoreMaxText = group.scoreMax.toLong().toString(),
                 scoreStep = group.scoreStep,
@@ -107,6 +123,9 @@ class GroupEditorState(
                 listOf(
                     state.name,
                     state.logo.orEmpty(),
+                    state.subjectType.name,
+                    state.allowAnonymousRatings,
+                    state.countAnonymousInResults,
                     ArrayList(state.categories),
                     state.scoreMaxText,
                     state.scoreStep,
@@ -116,22 +135,25 @@ class GroupEditorState(
             },
             restore = { values ->
                 @Suppress("UNCHECKED_CAST")
-                val categories = values[2] as List<String>
+                val categories = values[5] as List<String>
                 @Suppress("UNCHECKED_CAST")
-                val encodedBonuses = values[5] as List<String>
+                val encodedBonuses = values[8] as List<String>
                 GroupEditorState(
                     name = values[0] as String,
                     logo = (values[1] as String).ifBlank { null },
+                    subjectType = SubjectType.valueOf(values[2] as String),
+                    allowAnonymousRatings = values[3] as Boolean,
+                    countAnonymousInResults = values[4] as Boolean,
                     categories = categories,
-                    scoreMaxText = values[3] as String,
-                    scoreStep = values[4] as Double,
+                    scoreMaxText = values[6] as String,
+                    scoreStep = values[7] as Double,
                     bonuses = encodedBonuses.map { encoded ->
                         BonusDefinition(
                             name = encoded.substringAfter('|'),
                             value = encoded.substringBefore('|').toDoubleOrNull() ?: 1.0
                         )
                     },
-                    commentsEnabled = values[6] as Boolean
+                    commentsEnabled = values[9] as Boolean
                 )
             }
         )
@@ -152,6 +174,8 @@ fun GroupConfigEditor(
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         IdentityCard(state = state, onPickLogo = onPickLogo)
+        SubjectTypeCard(state = state, locked = structureLocked)
+        AnonymousPolicyCard(state = state, locked = structureLocked)
         CategoriesCard(state = state, structureLocked = structureLocked)
         ScaleCard(state = state, structureLocked = structureLocked)
         BonusesCard(state = state, structureLocked = structureLocked)
@@ -163,6 +187,57 @@ fun GroupConfigEditor(
             onCheckedChange = { state.commentsEnabled = it }
         )
         SummaryCard(state = state)
+    }
+}
+
+@Composable
+private fun SubjectTypeCard(state: GroupEditorState, locked: Boolean) {
+        BentoCard(modifier = Modifier.fillMaxWidth()) {
+            SectionTitle(text = "Tipologia dei soggetti")
+            Text(
+                text = "Tutti i soggetti proposti dovranno rispettare questa scelta.",
+                color = PoorksColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                ChoicePill(
+                    text = "Persone reali",
+                    selected = state.subjectType == SubjectType.REAL,
+                    onClick = { state.subjectType = SubjectType.REAL },
+                    enabled = !locked,
+                    modifier = Modifier.weight(1f)
+                )
+                ChoicePill(
+                    text = "Personaggi di fantasia",
+                    selected = state.subjectType == SubjectType.FICTIONAL,
+                    onClick = { state.subjectType = SubjectType.FICTIONAL },
+                    enabled = !locked,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+}
+
+@Composable
+private fun AnonymousPolicyCard(state: GroupEditorState, locked: Boolean) {
+        BentoCard(modifier = Modifier.fillMaxWidth()) {
+            SectionTitle(text = "Voti anonimi")
+            ToggleRow(
+                title = "Accetta votazioni anonime",
+                subtitle = "La scelta può essere effettuata in ogni singola votazione.",
+                leading = "🕵️",
+                checked = state.allowAnonymousRatings,
+                onCheckedChange = { state.allowAnonymousRatings = it },
+                enabled = !locked
+            )
+            ToggleRow(
+                title = "Includi gli anonimi nel risultato",
+                subtitle = "Determina se i voti anonimi influenzano classifiche e medie.",
+                leading = "📊",
+                checked = state.countAnonymousInResults,
+                onCheckedChange = { state.countAnonymousInResults = it },
+                enabled = !locked && state.allowAnonymousRatings
+            )
     }
 }
 

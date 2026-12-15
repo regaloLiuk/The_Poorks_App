@@ -35,8 +35,8 @@ Il link punta sempre alla build più recente pubblicata automaticamente da GitHu
 ## Funzionalità Principali
 
 * **Account (app e PWA):** registrazione e accesso con **nickname univoco** (3–30 caratteri tra lettere, numeri, punto, trattino e underscore; maiuscole e minuscole non contano) e **password** (8–64 caratteri, salvata solo come hash bcrypt su Supabase). Lo stesso account funziona su Android, iPhone e browser; il nickname si può cambiare dal Profilo e resta sempre univoco.
-* **Primo Accesso:** se l'account non ha ancora gruppi si sceglie tra **creare un gruppo** o **unirsi con codice invito**, anche come votante anonimo.
-* **Creazione Gruppo (Amministratore):** nome, logo, **numero e nomi delle categorie (1–5)**, **scala di voto** (da 0 a un massimo tra 1 e 100, passo 0,5 o 1), **bonus (0–3) con nome e valore** e commenti attivabili.
+* **Primo Accesso:** se l'account non ha ancora gruppi si sceglie tra **creare un gruppo** o **unirsi con codice invito**. L'ingresso non è più anonimo: l'anonimato è scelto nella singola votazione.
+* **Creazione Gruppo (Amministratore):** nome, logo, tipologia obbligatoria dei soggetti (`REAL` o `FICTIONAL`), possibilità di accettare votazioni anonime e decisione se queste contribuiscono al risultato; **categorie (1–5)**, **scala di voto** (da 0 a un massimo tra 1 e 100, passo 0,5 o 1), **bonus (0–3)** e commenti attivabili. Tipologia e regole anonimato sono immutabili.
 * **Motore di voto:**
   * **Voto** = somma delle categorie.
   * **Bonus** = valori fissi che **non entrano nella media** ma si sommano dopo.
@@ -44,16 +44,17 @@ Il link punta sempre alla build più recente pubblicata automaticamente da GitHu
   * Le classifiche usano la media dei Totali dei membri; voto e bonus restano sempre visibili separatamente.
   * Dopo il primo voto del gruppo **numero di categorie, scala e valori dei bonus si bloccano** (le medie restano coerenti); i nomi restano modificabili.
 * **Ruoli nel Gruppo:**
-  * **Amministratore:** propone i soggetti, gestisce impostazioni e moderazione (eliminazione soggetti), vota.
-  * **Valutatori:** votano i soggetti, lasciano note, vedono le info del gruppo in sola lettura.
+  * **Amministratore:** gestisce impostazioni e moderazione, propone soggetti, vota.
+  * **Valutatori:** possono proporre soggetti, votare, lasciare note e vedere le info del gruppo in sola lettura.
+  * Ogni proposta può essere modificata dal proponente o dall'Amministratore; avatar e fonte esterna sono facoltativi.
 * **Partecipanti e Avatar:** barra partecipanti con avatar condivisi (miniature salvate su Supabase), badge `ADMIN`, membri anonimi mostrati come *Utente Anonimo*.
 * **Navigazione a 5 Sezioni:**
   1. **Classifica (Dashboard):** podio #1–#3, ricerca, filtri Fantasia/Reali, selettore gruppi, statistiche Bento.
   2. **Da votare:** soggetti non ancora votati, con badge contatore.
-  3. **`+` centrale:** l'Amministratore propone un soggetto; il Valutatore apre il primo soggetto da votare.
-  4. **Gruppo:** codice invito copiabile/condivisibile, regole di voto, membri, partecipazione anonima, gestione (Admin).
+  3. **`+` centrale:** ogni membro propone un soggetto; la tab **Da votare** resta disponibile per votare.
+  4. **Gruppo:** codice invito copiabile/condivisibile, regole di voto, membri, regole anonime, gestione (Admin).
   5. **Profilo:** nickname univoco, avatar, ID account, cambio password, uscita dall'account, statistiche e "I miei voti" (inclusi quelli anonimi).
-* **Migrazione dalla versione senza account:** chi aggiorna l'app senza perdere la sessione crea l'account e conserva gruppi, voti e ruolo di Amministratore; chi aveva salvato un **codice di recupero** può inserirlo nella registrazione per importare il vecchio profilo anche dopo una reinstallazione.
+* **Migrazione dalla versione senza account:** chi aggiorna l'app senza perdere la sessione crea l'account e conserva gruppi, voti e ruolo di Amministratore.
 * **Pagina Voto & Social Notes Wall:** slider per ogni categoria, bonus, totale live, nota (max 280 caratteri), voto anonimo e bacheca note del gruppo.
 * **Aggiornamenti in tempo reale** tramite Supabase Realtime.
 
@@ -80,7 +81,7 @@ The_Poorks_App/
 ├── riepilogo_progetto_rankly.md       # Contesto e decision log del progetto
 ├── local.properties.example           # Modello per le chiavi Supabase
 ├── supabase/
-│   └── schema.sql                     # Schema v2 idempotente (+ migrazione dalla v1)
+│   └── schema.sql                     # Schema v3 relazionale basato sull'account
 ├── .github/                           # Istruzioni, agenti, skill e specifiche UI
 └── app/src/
     ├── main/java/com/rankly/app/
@@ -105,9 +106,9 @@ The_Poorks_App/
 1. **Configura Supabase:**
    * Crea un progetto su [Supabase](https://supabase.com).
    * In **Authentication → Providers** abilita **Anonymous Sign-ins**: ogni app o browser usa una sessione anonima solo come canale tecnico, che il database collega all'account dopo registrazione o accesso con nickname e password (non servono email né conferme).
-   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script è idempotente: crea le tabelle `groups`, `subject_instances`, `ratings`, `group_members`, la tabella interna `user_accounts` (password con hash bcrypt tramite `pgcrypto`) e le RPC dell'account, migra automaticamente un database v1 e abilita Realtime sulle tabelle usate dall'app. Rieseguilo anche dopo aggiornamenti alle policy. Se compare `new row violates row-level security policy for table subject_instances`, controlla che la policy `subjects_insert_admin` sia aggiornata e che l'ID account del Profilo coincida con `created_by_device_id` del gruppo: la policy richiede entrambe le condizioni.
+   * Apri l'**SQL Editor** ed esegui `supabase/schema.sql`. Lo script crea la struttura v3: `groups`, `subject_instances`, `ratings`, `group_members`, `group_member_profiles`, la tabella interna `user_accounts` (password con hash bcrypt tramite `pgcrypto`) e le RPC dell'account. Proprietà e appartenenze usano `owner_user_id`/`user_id`, senza collegamenti al dispositivo. Il database di sviluppo può essere ricreato perché i dati della versione precedente non vengono migrati.
    * Lo script configura RLS per consentire ai membri di leggere il proprio gruppo, agli amministratori di gestire gruppo e soggetti e a ogni account di modificare solo i propri membri e voti. Una sessione che non ha effettuato l'accesso non vede alcun dato; nickname e avatar mostrati nei gruppi sono sempre quelli dell'account.
-   * **Aggiornamento dalla versione senza account:** esegui lo script prima di distribuire la nuova app e la nuova PWA. Al primo avvio chi ha ancora la sessione precedente sceglie **Crea account** e conserva gruppi e voti; chi ha reinstallato l'app può importarli inserendo nella registrazione il **codice di recupero** salvato in precedenza. Le versioni precedenti dell'app smettono di funzionare dopo l'esecuzione dello script.
+   * **Aggiornamento dalla versione senza account:** esegui lo script prima di distribuire la nuova app e la nuova PWA. Al primo avvio chi ha ancora la sessione precedente sceglie **Crea account** e conserva gruppi e voti. Le versioni precedenti dell'app smettono di funzionare dopo l'esecuzione dello script.
    * **Password dimenticata:** non essendoci email, la password si reimposta dall'SQL Editor (l'utente potrà poi cambiarla dal Profilo):
      ```sql
      UPDATE public.user_accounts

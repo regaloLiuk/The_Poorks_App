@@ -54,7 +54,6 @@ import com.rankly.app.ui.components.PoorksIcons
 import com.rankly.app.ui.components.RoleBadge
 import com.rankly.app.ui.components.SectionTitle
 import com.rankly.app.ui.components.TagPill
-import com.rankly.app.ui.components.ToggleRow
 import com.rankly.app.ui.components.sunburst
 import com.rankly.app.ui.theme.PoorksBrushes
 import com.rankly.app.ui.theme.PoorksColors
@@ -72,7 +71,6 @@ fun GroupInfoScreen(
     onManage: () -> Unit,
     onLeave: () -> Unit,
     onAddGroup: () -> Unit,
-    onToggleAnonymous: (Boolean) -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -120,16 +118,6 @@ fun GroupInfoScreen(
         }
         item(key = "members") {
             MembersCard(members = board.members, deviceId = deviceId)
-        }
-        item(key = "participation") {
-            ToggleRow(
-                title = "Partecipa in forma anonima",
-                subtitle = "Nickname e avatar non vengono mostrati agli altri membri.",
-                leading = "🕵️",
-                checked = board.myMembership?.isAnonymous == true,
-                onCheckedChange = onToggleAnonymous,
-                enabled = !isSubmitting
-            )
         }
         item(key = "actions") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -283,6 +271,17 @@ private fun VotingRulesCard(group: FriendGroup, locked: Boolean) {
             style = MaterialTheme.typography.titleSmall
         )
         Text(
+            text = "Soggetti: ${if (group.subjectType == com.rankly.app.domain.model.SubjectType.REAL) "persone reali" else "personaggi di fantasia"}",
+            color = PoorksColors.TextPrimary,
+            style = MaterialTheme.typography.titleSmall
+        )
+        Text(
+            text = "Voti anonimi: ${if (group.allowAnonymousRatings) "ammessi" else "non ammessi"} · " +
+                if (group.countAnonymousInResults) "contribuiscono al risultato" else "non contribuiscono al risultato",
+            color = PoorksColors.TextMuted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
             text = "Bonus (si sommano dopo la somma)",
             color = PoorksColors.TextSecondary,
             style = MaterialTheme.typography.labelLarge
@@ -317,12 +316,11 @@ private fun MembersCard(members: List<GroupMember>, deviceId: String) {
                     image = member.avatar,
                     name = member.displayName,
                     size = 42.dp,
-                    anonymous = member.isAnonymous,
                     ring = if (member.isAdmin) PoorksBrushes.Sunburst else null
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (member.deviceId == deviceId) "${member.displayName} (tu)" else member.displayName,
+                        text = if (member.userId == deviceId) "${member.displayName} (tu)" else member.displayName,
                         color = PoorksColors.TextPrimary,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
@@ -331,7 +329,6 @@ private fun MembersCard(members: List<GroupMember>, deviceId: String) {
                     Text(
                         text = when {
                             member.isAdmin -> "Amministratore"
-                            member.isAnonymous -> "Partecipa in forma anonima"
                             else -> "Valutatore"
                         },
                         color = PoorksColors.TextMuted,

@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -45,20 +44,16 @@ import com.rankly.app.ui.components.InlineBanner
 import com.rankly.app.ui.components.PasswordField
 import com.rankly.app.ui.components.PoorksTextField
 import com.rankly.app.ui.components.SectionTitle
-import com.rankly.app.ui.components.ToggleRow
 import com.rankly.app.ui.components.sunburst
 import com.rankly.app.ui.theme.PoorksBrushes
 import com.rankly.app.ui.theme.PoorksColors
 import com.rankly.app.ui.theme.PoorksTheme
-
-private const val MAX_RECOVERY_CODE_LENGTH = 48
 
 /**
  * Accesso con nickname e password oppure creazione dell'account (lo stesso su app Android e PWA).
  *
  * - Se sul dispositivo ci sono gruppi e voti della versione senza account ([hasLegacyProfile]),
  *   la registrazione li conserva: per questo la scheda "Crea account" è quella iniziale.
- * - Il codice di recupero facoltativo importa un profilo salvato con la versione precedente.
  *
  * Stati: il caricamento è mostrato dal pulsante principale ([isSubmitting]); gli errori di
  * validazione compaiono sotto al form, quelli del server tramite snackbar.
@@ -69,17 +64,15 @@ fun AuthScreen(
     legacyNickname: String,
     isSubmitting: Boolean,
     onLogin: (nickname: String, password: String) -> Unit,
-    onRegister: (nickname: String, password: String, confirmation: String, recoveryCode: String) -> Unit
+    onRegister: (nickname: String, password: String, confirmation: String) -> Unit
 ) {
     var registerMode by rememberSaveable { mutableStateOf(hasLegacyProfile) }
     var nickname by rememberSaveable {
         mutableStateOf(if (hasLegacyProfile) AccountRules.sanitizeNickname(legacyNickname) else "")
     }
-    // Password e codice di recupero restano solo in memoria: non vengono salvati nello stato dell'Activity.
+    // Le password restano solo in memoria: non vengono salvate nello stato dell'Activity.
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
-    var recoveryCode by remember { mutableStateOf("") }
-    var useRecoveryCode by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun submit() {
@@ -91,7 +84,7 @@ fun AuthScreen(
         }
         if (validationError != null) return
         if (registerMode) {
-            onRegister(nickname, password, confirmation, if (useRecoveryCode) recoveryCode else "")
+            onRegister(nickname, password, confirmation)
         } else {
             onLogin(nickname, password)
         }
@@ -192,30 +185,6 @@ fun AuthScreen(
             }
 
             if (registerMode) {
-                ToggleRow(
-                    title = "Ho un codice di recupero",
-                    subtitle = "Importa gruppi e voti salvati con la versione precedente dell'app.",
-                    leading = "🗝️",
-                    checked = useRecoveryCode,
-                    onCheckedChange = { useRecoveryCode = it },
-                    enabled = !isSubmitting
-                )
-                if (useRecoveryCode) {
-                    PoorksTextField(
-                        value = recoveryCode,
-                        onValueChange = { recoveryCode = it.take(MAX_RECOVERY_CODE_LENGTH) },
-                        label = "Codice di recupero",
-                        placeholder = "A1B2-C3D4-…",
-                        enabled = !isSubmitting,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Characters,
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Done
-                        ),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
                 HelperText(
                     "Il nickname è univoco e ti identifica in tutti i gruppi: potrai cambiarlo dal Profilo. " +
                         "Con nickname e password accedi anche dalla versione web per iPhone."
@@ -285,7 +254,7 @@ private fun AuthLoginPreview() {
             legacyNickname = "",
             isSubmitting = false,
             onLogin = { _, _ -> },
-            onRegister = { _, _, _, _ -> }
+            onRegister = { _, _, _ -> }
         )
     }
 }
@@ -299,7 +268,7 @@ private fun AuthLegacyRegisterPreview() {
             legacyNickname = "Luca Rossi",
             isSubmitting = false,
             onLogin = { _, _ -> },
-            onRegister = { _, _, _, _ -> }
+            onRegister = { _, _, _ -> }
         )
     }
 }

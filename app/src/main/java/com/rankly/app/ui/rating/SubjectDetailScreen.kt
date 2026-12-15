@@ -30,6 +30,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.rankly.app.domain.ScoreEngine
 import com.rankly.app.domain.ScoreFormat
+import com.rankly.app.data.local.ImageCodec
+import com.rankly.app.domain.GroupRules
 import com.rankly.app.domain.model.Rating
 import com.rankly.app.domain.model.RankedSubject
 import com.rankly.app.domain.model.ScoringConfig
@@ -43,12 +45,16 @@ import com.rankly.app.ui.components.ChipFlow
 import com.rankly.app.ui.components.CircleIconButton
 import com.rankly.app.ui.components.EmptyState
 import com.rankly.app.ui.components.GradientButton
+import com.rankly.app.ui.components.GhostButton
 import com.rankly.app.ui.components.InlineBanner
 import com.rankly.app.ui.components.MeterBar
 import com.rankly.app.ui.components.PoorksScaffold
 import com.rankly.app.ui.components.SectionTitle
 import com.rankly.app.ui.components.StatChip
 import com.rankly.app.ui.components.TagPill
+import com.rankly.app.ui.components.PoorksTextField
+import com.rankly.app.ui.components.PoorksAvatar
+import com.rankly.app.ui.components.rememberImagePicker
 import com.rankly.app.ui.components.TypeChip
 import com.rankly.app.ui.components.sunburst
 import com.rankly.app.ui.theme.PoorksBrushes
@@ -67,22 +73,33 @@ fun SubjectDetailScreen(
     isSubmitting: Boolean,
     onBack: () -> Unit,
     onRate: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onEdit: (name: String, subtitle: String, avatar: String?, sourceUrl: String?) -> Unit
 ) {
     val group = board.group
     val config = group.scoring
     val subject = entry.subject
     val ratings = board.ratingsFor(subject.id.orEmpty())
-    val myRating = ratings.firstOrNull { it.deviceId == deviceId }
+    val myRating = ratings.firstOrNull { it.userId == deviceId }
     val notes = ratings.filter { !it.note.isNullOrBlank() }
     val isAdmin = group.isAdmin(deviceId)
+    val canEdit = isAdmin || subject.createdByUserId == deviceId
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
 
     PoorksScaffold(
         title = "Dettaglio valutazione",
         subtitle = group.name,
         onBack = onBack,
         actions = {
+            if (canEdit) {
+                CircleIconButton(
+                    icon = Icons.Filled.Edit,
+                    contentDescription = "Modifica soggetto",
+                    onClick = { editing = true },
+                    enabled = !isSubmitting
+                )
+            }
             if (isAdmin) {
                 CircleIconButton(
                     icon = Icons.Filled.Delete,
@@ -127,12 +144,12 @@ fun SubjectDetailScreen(
                 notes.isEmpty() -> item(key = "no-notes") {
                     EmptyState(emoji = "💬", title = "Ancora nessuna nota", message = "Vota e lascia il primo commento!")
                 }
-                else -> items(notes, key = { it.id ?: "${it.deviceId}-${it.updatedAt}" }) { rating ->
+                else -> items(notes, key = { it.id ?: "${it.userId}-${it.updatedAt}" }) { rating ->
                     NoteCard(
                         rating = rating,
                         config = config,
-                        isOwn = rating.deviceId == deviceId,
-                        author = board.members.firstOrNull { it.deviceId == rating.deviceId }
+                        isOwn = rating.userId == deviceId,
+                        author = board.members.firstOrNull { it.userId == rating.userId }
                     )
                 }
             }
@@ -158,6 +175,83 @@ fun SubjectDetailScreen(
             textContentColor = PoorksColors.TextSecondary
         )
     }
+
+    if (editing) {
+        SubjectEditorDialog(
+            subject = subject,
+            onDismiss = { editing = false },
+            onSave = { name, subtitle, avatar, sourceUrl ->
+                editing = false
+                onEdit(name, subtitle, avatar, sourceUrl)
+            }
+        )
+    }
+}
+
+@Composable
+private fun SubjectEditorDialog(
+    subject: com.rankly.app.domain.model.SubjectInstance,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String?, String?) -> Unit
+) {
+    var name by rememberSaveable { mutableStateOf(subject.name) }
+    var subtitle by rememberSaveable { mutableStateOf(subject.subtitle.orEmpty()) }
+    var avatar by rememberSaveable { mutableStateOf(subject.avatarData) }
+    var sourceUrl by rememberSaveable { mutableStateOf(subject.sourceUrl.orEmpty()) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val pickAvatar = rememberImagePicker(
+        sizePx = ImageCodec.AVATAR_SIZE_PX,
+        onImage = { avatar = it },
+        onError = { error = it }
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                error = when {
+                    name.trim().isEmpty() -> "Inserisci il nome del soggetto."
+                    sourceUrl.isNotBlank() && !sourceUrl.trim().matches(Regex("^https?://[^\\s]+$")) ->
+                        "Il collegamento deve iniziare con http:// oppure https://."
+                    else -> null
+                }
+                if (error == null) onSave(name, subtitle, avatar, sourceUrl)
+            }) { Text("Salva") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
+        title = { Text("Modifica soggetto") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PoorksAvatar(image = avatar, name = name, size = 64.dp)
+                    GhostButton(
+                        text = if (avatar == null) "Aggiungi avatar" else "Cambia avatar",
+                        onClick = pickAvatar,
+                        icon = Icons.Filled.Edit
+                    )
+                }
+                PoorksTextField(
+                    value = name,
+                    onValueChange = { name = it.take(GroupRules.MAX_SUBJECT_NAME_LENGTH) },
+                    label = "Nome"
+                )
+                PoorksTextField(
+                    value = subtitle,
+                    onValueChange = { subtitle = it.take(GroupRules.MAX_SUBTITLE_LENGTH) },
+                    label = "Contesto"
+                )
+                PoorksTextField(
+                    value = sourceUrl,
+                    onValueChange = { sourceUrl = it.take(300) },
+                    label = "Fonte o profilo esterno"
+                )
+                error?.let { Text(text = it, color = PoorksColors.Error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        containerColor = PoorksColors.Card,
+        titleContentColor = PoorksColors.TextPrimary,
+        textContentColor = PoorksColors.TextSecondary
+    )
 }
 
 @Composable
@@ -193,8 +287,18 @@ private fun SubjectHero(entry: RankedSubject, config: ScoringConfig) {
                     }
                 }
                 Text(text = subject.name, color = PoorksColors.TextPrimary, style = MaterialTheme.typography.headlineMedium)
+                if (!subject.avatarData.isNullOrBlank()) {
+                    PoorksAvatar(image = subject.avatarData, name = subject.name, size = 72.dp)
+                }
                 if (!subject.subtitle.isNullOrBlank()) {
                     Text(text = subject.subtitle, color = PoorksColors.TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (!subject.sourceUrl.isNullOrBlank()) {
+                    Text(
+                        text = subject.sourceUrl,
+                        color = PoorksColors.PinkLight,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
@@ -332,7 +436,8 @@ private fun SubjectDetailPreview() {
             isSubmitting = false,
             onBack = {},
             onRate = {},
-            onDelete = {}
+            onDelete = {},
+            onEdit = { _, _, _, _ -> }
         )
     }
 }

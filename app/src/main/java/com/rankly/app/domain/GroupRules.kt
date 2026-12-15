@@ -35,6 +35,8 @@ object GroupRules {
         return when {
             name.isEmpty() -> "Inserisci il nome del gruppo."
             name.length > MAX_GROUP_NAME_LENGTH -> "Il nome del gruppo può avere al massimo $MAX_GROUP_NAME_LENGTH caratteri."
+            !draft.allowAnonymousRatings && draft.countAnonymousInResults ->
+                "Se gli voti anonimi non sono accettati, non possono influenzare il risultato."
             categories.size !in MIN_CATEGORIES..MAX_CATEGORIES -> "Scegli da $MIN_CATEGORIES a $MAX_CATEGORIES categorie."
             categories.any { it.isEmpty() } -> "Dai un nome a tutte le categorie."
             categories.any { it.length > MAX_LABEL_LENGTH } -> "Il nome di una categoria può avere al massimo $MAX_LABEL_LENGTH caratteri."
@@ -58,7 +60,10 @@ object GroupRules {
      * per mantenere coerenti le medie già calcolate; i nomi restano sempre modificabili.
      */
     fun isStructureChanged(group: FriendGroup, draft: GroupDraft): Boolean =
-        group.categories.size != draft.categories.size ||
+        group.subjectType != draft.subjectType ||
+            group.allowAnonymousRatings != draft.allowAnonymousRatings ||
+            group.countAnonymousInResults != draft.countAnonymousInResults ||
+            group.categories.size != draft.categories.size ||
             group.scoreMax != draft.scoreMax ||
             group.scoreStep != draft.scoreStep ||
             group.bonuses.size != draft.bonuses.size ||

@@ -16,11 +16,9 @@ import com.rankly.app.domain.ScoreEngine
 import com.rankly.app.domain.model.AccountProfile
 import com.rankly.app.domain.model.FriendGroup
 import com.rankly.app.domain.model.GroupDraft
-import com.rankly.app.domain.model.GroupInsert
 import com.rankly.app.domain.model.GroupMember
 import com.rankly.app.domain.model.GroupMembership
 import com.rankly.app.domain.model.GroupUpdate
-import com.rankly.app.domain.model.MembershipUpsert
 import com.rankly.app.domain.model.RankedSubject
 import com.rankly.app.domain.model.Rating
 import com.rankly.app.domain.model.RatingInput
@@ -28,6 +26,7 @@ import com.rankly.app.domain.model.RatingUpsert
 import com.rankly.app.domain.model.SubjectInsert
 import com.rankly.app.domain.model.SubjectInstance
 import com.rankly.app.domain.model.SubjectType
+import com.rankly.app.domain.model.SubjectUpdate
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
@@ -47,7 +46,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.security.SecureRandom
 import java.time.Instant
 import java.util.UUID
 
@@ -77,12 +75,12 @@ data class GroupBoard(
 
     fun entryFor(subjectId: String): RankedSubject? = entries.firstOrNull { it.subject.id == subjectId }
 
-    fun myRating(subjectId: String, deviceId: String): Rating? =
-        ratingsFor(subjectId).firstOrNull { it.deviceId == deviceId }
+    fun myRating(subjectId: String, userId: String): Rating? =
+        ratingsFor(subjectId).firstOrNull { it.userId == userId }
 }
 
 /**
- * Voto espresso da questo dispositivo, con il totale calcolato sulla scala del suo gruppo.
+ * Voto espresso da questo account, con il totale calcolato sulla scala del suo gruppo.
  * Include anche i voti anonimi (regola di visibilità della skill `rating-engine`).
  */
 data class PersonalVote(
@@ -108,7 +106,7 @@ enum class UserAction {
     SUBMIT_RATING,
     DELETE_SUBJECT,
     UPDATE_PROFILE,
-    UPDATE_MEMBERSHIP
+    UPDATE_SUBJECT
 }
 
 /**
@@ -189,7 +187,6 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     private val groupRepository = GroupRepository()
     private val ratingRepository = RatingRepository()
     private val accountRepository = AccountRepository()
-    private val random = SecureRandom()
 
     private val mutableState = MutableStateFlow(RanklyUiState())
     val uiState: StateFlow<RanklyUiState> = mutableState.asStateFlow()
@@ -226,11 +223,10 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     // ---------------------------------------------------------------------------------------
 
     /**
-     * Crea l'account con nickname univoco e password. Senza codice il database conserva gruppi,
-     * voti e ruoli già presenti su questo dispositivo; con il codice di recupero della versione
-     * precedente importa quel profilo (anche dopo una reinstallazione).
+     * Crea l'account con nickname univoco e password; se sul dispositivo sono presenti gruppi e
+     * voti della sessione precedente, il database li conserva.
      */
-    fun register(nickname: String, password: String, confirmation: String, recoveryCode: String) =
+    fun register(nickname: String, password: String, confirmation: String) =
         runAction(UserAction.REGISTER) {
             val cleanNickname = nickname.trim()
             AccountRules.validateNickname(cleanNickname)?.let { throw UserFacingException(it) }
@@ -241,8 +237,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
             val account = accountRepository.register(
                 nickname = cleanNickname,
                 password = password,
-                avatarData = localAvatar,
-                recoveryCode = recoveryCode.trim().ifBlank { null }
+                avatarData = localAvatar
             )
             signIn(account)
             "Account creato: benvenuto, ${account.nickname}!"
@@ -291,42 +286,35 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     // Gruppi
     // ---------------------------------------------------------------------------------------
 
-    /** Crea un gruppo: chi lo crea ne diventa Amministratore (`created_by_device_id` = ID account). */
+    /** Crea un gruppo: chi lo crea ne diventa Amministratore (`owner_user_id` = ID account). */
     fun createGroup(draft: GroupDraft) = runAction(UserAction.CREATE_GROUP) {
         GroupRules.validate(draft)?.let { throw UserFacingException(it) }
-        val deviceId = authenticatedDeviceId()
         val clean = draft.normalized()
-        val group = insertGroupWithUniqueCode { code ->
-            GroupInsert(
-                inviteCode = code,
-                name = clean.name,
-                createdByDeviceId = deviceId,
-                categories = clean.categories,
-                bonuses = clean.bonuses,
-                scoreMax = clean.scoreMax,
-                scoreStep = clean.scoreStep,
-                logoUri = clean.logo,
-                commentsEnabled = clean.commentsEnabled
-            )
-        }
+        val group = groupRepository.create(
+            name = clean.name,
+            subjectType = clean.subjectType,
+            allowAnonymousRatings = clean.allowAnonymousRatings,
+            countAnonymousInResults = clean.countAnonymousInResults,
+            categories = clean.categories,
+            bonuses = clean.bonuses,
+            scoreMax = clean.scoreMax,
+            scoreStep = clean.scoreStep,
+            logoUri = clean.logo,
+            commentsEnabled = clean.commentsEnabled
+        )
         // La partecipazione dell'Amministratore viene creata dal database insieme al gruppo.
         rememberJoinedGroup(group)
         "Gruppo creato! Codice invito: ${group.inviteCode}"
     }
 
     /**
-     * Ingresso tramite codice invito come Valutatore, con il nickname dell'account oppure in forma
-     * anonima (il database impone comunque nickname e avatar dell'account alle righe non anonime).
+     * Ingresso tramite codice invito come Valutatore. L'anonimato è scelto solo nel singolo voto.
      */
-    fun joinGroup(inviteCode: String, anonymous: Boolean) = runAction(UserAction.JOIN_GROUP) {
+    fun joinGroup(inviteCode: String) = runAction(UserAction.JOIN_GROUP) {
         val code = inviteCode.trim().uppercase()
         if (code.isEmpty()) throw UserFacingException("Inserisci il codice invito.")
-        val deviceId = authenticatedDeviceId()
-        val state = mutableState.value
-        val nicknameForGroup = if (anonymous) null else state.nickname.ifBlank { null }
-        val avatarForGroup = if (anonymous) null else state.avatar.takeIf { it.startsWith("data:") }
         val group = try {
-            groupRepository.joinByInviteCode(code, nicknameForGroup, avatarForGroup, anonymous, deviceId)
+            groupRepository.joinByInviteCode(code)
         } catch (exception: Exception) {
             if (exception.message.orEmpty().contains("Codice invito non valido", ignoreCase = true)) {
                 throw UserFacingException("Nessun gruppo trovato con il codice $code.")
@@ -388,35 +376,30 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         "Hai lasciato ${group.name}."
     }
 
-    /** Cambia la modalità di partecipazione: da anonimo nickname e avatar non vengono condivisi. */
-    fun setMembershipAnonymous(groupId: String, anonymous: Boolean) = runAction(UserAction.UPDATE_MEMBERSHIP) {
-        requireGroup(groupId)
-        val deviceId = authenticatedDeviceId()
-        groupRepository.upsertMember(membershipPayload(groupId, deviceId, anonymous))
-        if (anonymous) "Ora partecipi in forma anonima." else "Ora partecipi con il tuo nickname."
-    }
-
     // ---------------------------------------------------------------------------------------
     // Soggetti e voti
     // ---------------------------------------------------------------------------------------
 
-    /** Pagina Voto in modalità Create: solo l'Amministratore propone soggetti e assegna il primo voto. */
+    /** Pagina Voto in modalità Create: ogni membro propone un soggetto e assegna il primo voto. */
     fun createSubject(
         groupId: String,
         name: String,
         subtitle: String,
         type: SubjectType,
+        avatar: String?,
+        sourceUrl: String?,
         input: RatingInput
     ) = runAction(UserAction.CREATE_SUBJECT) {
         val group = requireGroup(groupId)
-        val deviceId = requireAdmin(
-            group,
-            "Solo l'Amministratore del gruppo può proporre nuovi soggetti."
-        )
+        val userId = authenticatedDeviceId()
         val cleanName = name.trim()
         if (cleanName.isEmpty()) throw UserFacingException("Inserisci il nome del soggetto.")
         if (cleanName.length > GroupRules.MAX_SUBJECT_NAME_LENGTH) {
             throw UserFacingException("Il nome può avere al massimo ${GroupRules.MAX_SUBJECT_NAME_LENGTH} caratteri.")
+        }
+        if (type != group.subjectType) throw UserFacingException("La tipologia deve rispettare quella del gruppo.")
+        if (!sourceUrl.isNullOrBlank() && !sourceUrl.trim().matches(Regex("^https?://[^\\s]+$"))) {
+            throw UserFacingException("Il collegamento deve iniziare con http:// oppure https://.")
         }
         validateInput(input, group)
         val subject = ratingRepository.createSubject(
@@ -425,7 +408,9 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                 name = cleanName,
                 subtitle = subtitle.trim().take(GroupRules.MAX_SUBTITLE_LENGTH).ifBlank { null },
                 subjectType = type,
-                createdByDeviceId = deviceId
+                avatarData = avatar?.takeIf { it.startsWith("data:image/") },
+                sourceUrl = sourceUrl?.trim()?.ifBlank { null },
+                createdByUserId = userId
             )
         )
         val subjectId = subject.id ?: throw UserFacingException("Il soggetto è stato creato senza identificativo.")
@@ -441,25 +426,55 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         "\"$cleanName\" proposto al gruppo!"
     }
 
-    /** Pagina Voto in modalità Contribute: upsert del voto del dispositivo (Admin e Valutatori). */
+    /** Pagina Voto in modalità Contribute: upsert del voto dell'account (Admin e Valutatori). */
     fun submitRating(subjectId: String, input: RatingInput) = runAction(UserAction.SUBMIT_RATING) {
         val board = mutableState.value.boardForSubject(subjectId)
             ?: throw UserFacingException("Questo soggetto non è più disponibile.")
-        val deviceId = authenticatedDeviceId()
-        val alreadyVoted = board.myRating(subjectId, deviceId) != null
+        val userId = authenticatedDeviceId()
+        val alreadyVoted = board.myRating(subjectId, userId) != null
         saveRating(subjectId, board.group, input)
         if (alreadyVoted) "Voto aggiornato." else "Voto salvato!"
     }
 
-    /** Moderazione: solo l'Amministratore può eliminare un soggetto (e i relativi voti). */
+    /** Moderazione: il proponente o l'Amministratore può eliminare il soggetto. */
     fun deleteSubject(subjectId: String) = runAction(UserAction.DELETE_SUBJECT) {
         val board = mutableState.value.boardForSubject(subjectId)
             ?: throw UserFacingException("Questo soggetto non è più disponibile.")
-        requireAdmin(board.group, "Solo l'Amministratore può eliminare i soggetti.")
+        val userId = authenticatedDeviceId()
+        if (board.entryFor(subjectId)?.subject?.createdByUserId != userId && !board.group.isAdmin(userId)) {
+            throw UserFacingException("Solo il proponente o l'Amministratore può eliminare il soggetto.")
+        }
         val name = board.entryFor(subjectId)?.subject?.name ?: "Soggetto"
         ratingRepository.deleteSubject(subjectId)
         "\"$name\" eliminato."
     }
+
+    fun updateSubject(subjectId: String, name: String, subtitle: String, avatar: String?, sourceUrl: String?) =
+        runAction(UserAction.UPDATE_SUBJECT) {
+            val board = mutableState.value.boardForSubject(subjectId)
+                ?: throw UserFacingException("Questo soggetto non è più disponibile.")
+            val subject = board.entryFor(subjectId)?.subject
+                ?: throw UserFacingException("Questo soggetto non è più disponibile.")
+            val userId = authenticatedDeviceId()
+            if (subject.createdByUserId != userId && !board.group.isAdmin(userId)) {
+                throw UserFacingException("Solo il proponente o l'Amministratore può modificare il soggetto.")
+            }
+            val cleanName = name.trim()
+            if (cleanName.isEmpty()) throw UserFacingException("Inserisci il nome del soggetto.")
+            if (!sourceUrl.isNullOrBlank() && !sourceUrl.trim().matches(Regex("^https?://[^\\s]+$"))) {
+                throw UserFacingException("Il collegamento deve iniziare con http:// oppure https://.")
+            }
+            ratingRepository.updateSubject(
+                subjectId,
+                SubjectUpdate(
+                    name = cleanName.take(GroupRules.MAX_SUBJECT_NAME_LENGTH),
+                    subtitle = subtitle.trim().take(GroupRules.MAX_SUBTITLE_LENGTH).ifBlank { null },
+                    avatarData = avatar?.takeIf { it.startsWith("data:image/") },
+                    sourceUrl = sourceUrl?.trim()?.ifBlank { null }
+                )
+            )
+            "Soggetto aggiornato."
+        }
 
     // ---------------------------------------------------------------------------------------
     // Profilo
@@ -619,13 +634,13 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(isRefreshing = true) }
         try {
             val account = requireAccount()
-            val deviceId = account.userId
+            val userId = account.userId
             applyAccountProfile(account)
             val localCodes = preferences.joinedGroupCodesFlow.first()
-            val accountGroups = groupRepository.groupsForMember(deviceId).filter { it.id != null }
-            val snapshot = loadSnapshot(deviceId, accountGroups)
+            val accountGroups = groupRepository.groupsForMember(userId).filter { it.id != null }
+            val snapshot = loadSnapshot(userId, accountGroups)
             // Logout o cambio di account durante il caricamento: i dati letti non vanno applicati.
-            if (!isSignedInAs(deviceId)) return
+            if (!isSignedInAs(userId)) return
 
             // Rilegge i codici locali: un gruppo lasciato durante il caricamento non deve ricomparire
             // e uno creato o raggiunto nel frattempo resta visibile finché il server non lo restituisce.
@@ -647,7 +662,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                     isRefreshing = false,
                     hasLoadedOnce = true,
                     loadError = null,
-                    deviceId = deviceId,
+                    deviceId = userId,
                     savedGroupCodes = codes.toList(),
                     selectedGroupCode = selected,
                     groups = groups,
@@ -680,19 +695,19 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     /** Carica in parallelo soggetti, voti e membri dei [groups] con query filtrate per gruppo/account. */
-    private suspend fun loadSnapshot(deviceId: String, groups: List<FriendGroup>): Snapshot = coroutineScope {
+    private suspend fun loadSnapshot(userId: String, groups: List<FriendGroup>): Snapshot = coroutineScope {
         val groupIds = groups.mapNotNull { it.id }
 
         val subjectsRequest = async { ratingRepository.subjectsForGroups(groupIds) }
         val membershipsRequest = async { groupRepository.membersOf(groupIds) }
-        val myRatingsRequest = async { ratingRepository.ratingsByDevice(deviceId) }
+        val myRatingsRequest = async { ratingRepository.ratingsByUser(userId) }
         val subjects = subjectsRequest.await()
         val groupRatings = ratingRepository.ratingsForSubjects(subjects.mapNotNull { it.id })
         val memberships = membershipsRequest.await()
         val myRatings = myRatingsRequest.await()
 
         val boards = groups.mapNotNull { group ->
-            group.id?.let { id -> id to buildBoard(group, subjects, groupRatings, memberships, deviceId) }
+            group.id?.let { id -> id to buildBoard(group, subjects, groupRatings, memberships, userId) }
         }.toMap()
 
         // Voti personali anche nei gruppi lasciati: recupera soggetti e gruppi mancanti.
@@ -730,7 +745,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         allSubjects: List<SubjectInstance>,
         allRatings: List<Rating>,
         allMemberships: List<GroupMembership>,
-        deviceId: String
+        userId: String
     ): GroupBoard {
         val subjects = allSubjects.filter { it.groupId == group.id }
         val subjectIds = subjects.mapNotNull { it.id }.toSet()
@@ -739,10 +754,15 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
             .groupBy { it.subjectInstanceId }
             .mapValues { (_, list) -> list.sortedByDescending { it.updatedAt.orEmpty() } }
         val memberships = allMemberships.filter { it.groupId == group.id }
-        val votedByMe = ratings.filter { it.deviceId == deviceId }.map { it.subjectInstanceId }.toSet()
+        val votedByMe = ratings.filter { it.userId == userId }.map { it.subjectInstanceId }.toSet()
+        val resultRatings = if (group.countAnonymousInResults) {
+            ratingsBySubject
+        } else {
+            ratingsBySubject.mapValues { (_, list) -> list.filterNot { it.isAnonymous } }
+        }
         return GroupBoard(
             group = group,
-            entries = ScoreEngine.rank(subjects, ratingsBySubject, group.scoring),
+            entries = ScoreEngine.rank(subjects, resultRatings, group.scoring),
             ratingsBySubject = ratingsBySubject,
             members = MemberResolver.resolve(group, memberships, ratings),
             pending = subjects
@@ -751,7 +771,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
                     id != null && id !in votedByMe
                 }
                 .sortedByDescending { it.createdAt.orEmpty() },
-            myMembership = memberships.firstOrNull { it.deviceId == deviceId },
+            myMembership = memberships.firstOrNull { it.userId == userId },
             totalVotes = ratings.size
         )
     }
@@ -823,10 +843,13 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         val scores = input.scores.map { ScoreEngine.snap(it, config.scoreStep, config.scoreMax) }
         ScoreEngine.validateRating(scores, input.awardedBonuses, config)?.let { throw UserFacingException(it) }
         val nickname = preferences.nicknameFlow.first().trim().take(GroupRules.MAX_NICKNAME_LENGTH)
+        if (input.anonymous && !group.allowAnonymousRatings) {
+            throw UserFacingException("Questo gruppo non accetta votazioni anonime.")
+        }
         ratingRepository.upsertRating(
             RatingUpsert(
                 subjectInstanceId = subjectId,
-                deviceId = authenticatedDeviceId(),
+                userId = authenticatedDeviceId(),
                 // Anonimato: per i voti anonimi il nickname non viene mai salvato.
                 authorNickname = if (input.anonymous) null else nickname.ifBlank { null },
                 isAnonymous = input.anonymous,
@@ -870,18 +893,6 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun membershipPayload(groupId: String, deviceId: String, anonymous: Boolean): MembershipUpsert {
-        val state = mutableState.value
-        return MembershipUpsert(
-            groupId = groupId,
-            deviceId = deviceId,
-            nickname = if (anonymous) null else state.nickname.trim().take(GroupRules.MAX_NICKNAME_LENGTH).ifBlank { null },
-            avatarData = if (anonymous) null else state.avatar.takeIf { it.startsWith("data:") },
-            isAnonymous = anonymous,
-            updatedAt = Instant.now().toString()
-        )
-    }
-
     /**
      * Verifica che la sessione Supabase sia ancora collegata all'account salvato sul dispositivo
      * e restituisce il profilo aggiornato (nickname e avatar possono cambiare da un altro dispositivo).
@@ -899,7 +910,7 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         return account
     }
 
-    /** ID dell'account verificato: è il valore delle colonne `device_id` su Supabase. */
+    /** ID dell'account verificato: è il valore della colonna `user_id` su Supabase. */
     private suspend fun authenticatedDeviceId(): String = requireAccount().userId
 
     /** Allinea nickname e avatar locali a quelli dell'account (fonte di verità su Supabase). */
@@ -912,31 +923,9 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(nickname = account.nickname, avatar = avatar) }
     }
 
-    private fun isSignedInAs(deviceId: String): Boolean {
+    private fun isSignedInAs(userId: String): Boolean {
         val state = mutableState.value
-        return state.authStatus == AuthStatus.SIGNED_IN && state.deviceId == deviceId
-    }
-
-    /** Codice invito leggibile (niente 0/O/1/I) con riprova in caso di collisione sul vincolo UNIQUE. */
-    private suspend fun insertGroupWithUniqueCode(build: (String) -> GroupInsert): FriendGroup {
-        var lastError: Exception? = null
-        repeat(3) {
-            try {
-                return groupRepository.create(build(newInviteCode()))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (exception: Exception) {
-                val message = exception.message.orEmpty()
-                if (!message.contains("duplicate", ignoreCase = true) && !message.contains("23505")) throw exception
-                lastError = exception
-            }
-        }
-        throw lastError ?: IllegalStateException("Impossibile generare un codice invito univoco.")
-    }
-
-    private fun newInviteCode(): String {
-        val suffix = (1..6).map { INVITE_ALPHABET[random.nextInt(INVITE_ALPHABET.length)] }.joinToString("")
-        return "POORK-$suffix"
+        return state.authStatus == AuthStatus.SIGNED_IN && state.deviceId == userId
     }
 
     /** Esegue [block] ignorando gli errori (operazioni accessorie), senza intercettare la cancellazione. */
@@ -948,9 +937,6 @@ class RanklyViewModel(application: Application) : AndroidViewModel(application) 
         null
     }
 
-    private companion object {
-        const val INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    }
 }
 
 /** Errore di validazione con messaggio già pronto per l'utente. */

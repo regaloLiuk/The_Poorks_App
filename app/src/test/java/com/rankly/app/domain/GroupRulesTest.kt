@@ -5,6 +5,7 @@ import com.rankly.app.domain.model.FriendGroup
 import com.rankly.app.domain.model.GroupDraft
 import com.rankly.app.domain.model.GroupMembership
 import com.rankly.app.domain.model.Rating
+import com.rankly.app.domain.model.SubjectType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,7 +19,8 @@ class GroupRulesTest {
         id = "g",
         inviteCode = "POORK-ABC234",
         name = "Cinefili",
-        createdByDeviceId = "admin",
+        ownerUserId = "admin",
+        subjectType = SubjectType.FICTIONAL,
         categories = listOf("Recitazione", "Carisma"),
         bonuses = listOf(BonusDefinition("Iconico", 1.0)),
         scoreMax = 10.0,
@@ -32,6 +34,9 @@ class GroupRulesTest {
     ) = GroupDraft(
         name = group.name,
         logo = null,
+        subjectType = group.subjectType,
+        allowAnonymousRatings = group.allowAnonymousRatings,
+        countAnonymousInResults = group.countAnonymousInResults,
         categories = categories,
         scoreMax = scoreMax,
         scoreStep = group.scoreStep,
@@ -67,35 +72,35 @@ class GroupRulesTest {
     }
 
     @Test
-    fun `admin keeps the admin badge after voting and anonymous voters stay hidden`() {
+    fun `admin keeps the admin badge after voting and anonymous ratings stay hidden`() {
         val members = MemberResolver.resolve(
             group,
             memberships = emptyList(),
             ratings = listOf(
-                Rating(subjectInstanceId = "s", deviceId = "admin", authorNickname = "Marco", scores = listOf(8.0, 8.0)),
-                Rating(subjectInstanceId = "s", deviceId = "anon", authorNickname = "Segreto", isAnonymous = true)
+                Rating(subjectInstanceId = "s", userId = "admin", authorNickname = "Marco", scores = listOf(8.0, 8.0)),
+                Rating(subjectInstanceId = "s", userId = "anon", authorNickname = "Segreto", isAnonymous = true)
             )
         )
 
-        val admin = members.first { it.deviceId == "admin" }
+        val admin = members.first { it.userId == "admin" }
         assertTrue(admin.isAdmin)
         assertEquals("Marco", admin.displayName)
-        assertEquals(MemberResolver.ANONYMOUS_NAME, members.first { it.deviceId == "anon" }.displayName)
+        assertEquals(MemberResolver.ANONYMOUS_NAME, members.first { it.userId == "anon" }.displayName)
     }
 
     @Test
-    fun `anonymous memberships never expose nickname or avatar`() {
+    fun `membership profiles expose account nickname and avatar`() {
         val members = MemberResolver.resolve(
             group,
             memberships = listOf(
-                GroupMembership(groupId = "g", deviceId = "giulia", nickname = "Giulia", avatarData = "data:image/jpeg;base64,AAA", isAnonymous = true)
+                GroupMembership(groupId = "g", userId = "giulia", nickname = "Giulia", avatarData = "data:image/jpeg;base64,AAA")
             ),
             ratings = emptyList()
         )
 
-        val giulia = members.first { it.deviceId == "giulia" }
-        assertEquals(MemberResolver.ANONYMOUS_NAME, giulia.displayName)
-        assertNull(giulia.avatar)
+        val giulia = members.first { it.userId == "giulia" }
+        assertEquals("Giulia", giulia.displayName)
+        assertEquals("data:image/jpeg;base64,AAA", giulia.avatar)
         assertTrue(members.first().isAdmin)
     }
 }

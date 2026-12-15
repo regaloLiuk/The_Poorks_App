@@ -8,13 +8,13 @@ Questo documento rappresenta la fonte di verità per tutti gli agenti AI e gli s
 
 L'utente si registra e accede con un **nickname univoco** (3–30 caratteri tra lettere, numeri, punto, trattino e underscore; maiuscole e minuscole non contano) e una **password** personale (8–64 caratteri, salvata solo come hash bcrypt su Supabase). Non sono previsti email, OAuth o Firebase Auth. Lo stesso account vale per l'app Android e per la PWA (iPhone e browser): gruppi, voti e ruoli seguono l'utente su ogni dispositivo. Il nickname è modificabile dal Profilo ma resta sempre univoco; nei gruppi e nelle note non anonime viene mostrato sempre il nickname dell'account.
 
-Tecnicamente ogni installazione usa una sessione anonima Supabase solo come trasporto: il database la collega all'account (`user_accounts.user_id`), che è il valore salvato nelle colonne `device_id` / `created_by_device_id` e in Jetpack DataStore (`user_device_id`).
+Tecnicamente ogni installazione usa una sessione anonima Supabase solo come trasporto: il database la collega all'account (`user_accounts.user_id`), che è il valore salvato in `owner_user_id`, `user_id` e nelle tabelle di appartenenza. Il client non usa più identificatori di dispositivo.
 
 ### Ruoli nel Gruppo
 Il ruolo non è globale sull'app, ma **relativo al singolo gruppo**:
 
 1. **Amministratore Gruppo (`ADMIN`):**
-   * È l'utente che ha creato il gruppo (`groups.created_by_device_id == ID account`).
+   * È l'utente che ha creato il gruppo (`groups.owner_user_id == ID account`).
    * **Permessi esclusivi:**
      * Creare e proporre nuovi soggetti (`SubjectInstance`) all'interno del gruppo, definendo Nome, contesto facoltativo e Tipologia (`REAL` / `FICTIONAL`). Categorie e bonus sono quelli configurati per il gruppo.
      * Modificare nome, logo, categorie, scala, bonus e commenti del gruppo nella schermata *Gestisci gruppo* (dopo il primo voto solo i nomi di categorie e bonus).
@@ -26,7 +26,7 @@ Il ruolo non è globale sull'app, ma **relativo al singolo gruppo**:
    * **Permessi:**
      * Visualizzare la classifica generale nella *Dashboard* e lo storico note.
      * Votare i soggetti proposti dall'Amministratore accedendo da *Da Valutare* o dalla *Dashboard*.
-     * Modificare il proprio voto e la propria nota su un soggetto già votato (`UPSERT` su `(subject_instance_id, device_id)`).
+     * Modificare il proprio voto e la propria nota su un soggetto già votato (`UPSERT` su `(subject_instance_id, user_id)`).
      * Visualizzare le informazioni del gruppo in *Gruppo Voto* in **sola lettura**.
    * **Restrizioni:** Non può creare nuovi soggetti nel gruppo né alterare le etichette delle categorie/bonus impostate dall'Amministratore.
 
@@ -48,7 +48,7 @@ Il ruolo non è globale sull'app, ma **relativo al singolo gruppo**:
 
 ### Flusso A: Accesso e Ingresso in un Gruppo
 1. L'app si apre e verifica la sessione salvata: se è collegata a un account mostra direttamente i gruppi dell'account (letti dalle partecipazioni su Supabase, quindi anche quelli aggiunti da un altro dispositivo).
-2. Altrimenti mostra la schermata **Accedi / Crea account** (nickname + password; in registrazione anche conferma password e, facoltativo, il codice di recupero della versione precedente per importare un vecchio profilo). Se il dispositivo contiene gruppi e voti della versione senza account, la registrazione li conserva.
+2. Altrimenti mostra la schermata **Accedi / Crea account** (nickname + password; in registrazione anche conferma password). Se il dispositivo contiene gruppi e voti della versione senza account, la registrazione li conserva.
 3. Se l'account non appartiene ad alcun gruppo, l'utente sceglie se **Creare un nuovo gruppo** (diventando `ADMIN`) oppure **Unirsi con Codice Invito** (diventando `EVALUATOR`), anche in forma anonima.
 4. La creazione consente di impostare nome, logo, numero e nomi delle categorie (1–5), scala di voto (0..max, passo 0,5 o 1), bonus (0–3 con nome e valore) e commenti.
 5. Una volta configurato il gruppo, l'utente atterra direttamente sulla **Dashboard**.
@@ -58,7 +58,7 @@ La Bottom Bar mantiene sempre accessibili le destinazioni principali:
 * **Tab 1 — Dashboard:** Mostra la classifica aggiornata del gruppo selezionato. In alto è presente la *Stories Bar* con gli avatar dei partecipanti (con badge `[ADMIN]` sul creatore del gruppo) e un selettore/switcher rapido se l'utente partecipa a più gruppi.
 * **Tab 2 — Da Valutare:** Mostra un badge numerico con il conteggio dei soggetti ancora senza voto dell'utente. Toccando **`VOTA ORA ⭐`** su una card si apre la **Pagina Voto** in modalità `Contribute`.
 * **Azione Centrale (`+`):**
-  * Se l'utente è **Amministratore** del gruppo corrente, il pulsante `+` apre la **Pagina Voto** in modalità `Create` per proporre un nuovo soggetto al gruppo.
+  * Il pulsante `+` apre la **Pagina Voto** in modalità `Create` per proporre un nuovo soggetto; tutti i membri possono usarlo.
   * Se l'utente è **Valutatore**, il pulsante `+` reindirizza rapidamente al primo soggetto in sospeso nella lista *Da Valutare* (oppure consente di creare una valutazione privata nella propria lista personale).
 * **Tab 4 — Gruppo Voto:** Apre la vista dettagliata del gruppo (codice invito copiabile, elenco membri, permessi differenziati per ruolo).
 * **Tab 5 — Profilo:** Apre la schermata personale per cambiare nickname (univoco) e avatar, cambiare password, uscire dall'account e consultare il proprio ID account.

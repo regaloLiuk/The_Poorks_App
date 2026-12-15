@@ -19,7 +19,7 @@ class ScoreEngineTest {
     )
 
     private fun rating(subjectId: String, vararg scores: Double, bonuses: List<Int> = emptyList()) =
-        Rating(subjectInstanceId = subjectId, deviceId = "device-$subjectId-${scores.sum()}", scores = scores.toList(), awardedBonuses = bonuses)
+        Rating(subjectInstanceId = subjectId, userId = "user-$subjectId-${scores.sum()}", scores = scores.toList(), awardedBonuses = bonuses)
 
     @Test
     fun `total is the category sum plus bonuses`() {

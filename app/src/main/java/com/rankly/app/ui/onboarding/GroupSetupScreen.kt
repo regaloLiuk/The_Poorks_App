@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -24,15 +23,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,11 +43,9 @@ import com.rankly.app.ui.components.BrandLogo
 import com.rankly.app.ui.components.ChoicePill
 import com.rankly.app.ui.components.GhostButton
 import com.rankly.app.ui.components.GradientButton
-import com.rankly.app.ui.components.PoorksAvatar
 import com.rankly.app.ui.components.PoorksTextField
 import com.rankly.app.ui.components.ScreenTopBar
 import com.rankly.app.ui.components.SectionTitle
-import com.rankly.app.ui.components.ToggleRow
 import com.rankly.app.ui.components.rememberImagePicker
 import com.rankly.app.ui.components.sunburst
 import com.rankly.app.ui.group.GroupConfigEditor
@@ -59,28 +55,22 @@ import com.rankly.app.ui.theme.PoorksColors
 import com.rankly.app.ui.theme.PoorksTheme
 
 /**
- * Account senza gruppi (e "Crea o unisciti" dai menu): scelta tra creare un gruppo
- * (diventando Amministratore) oppure entrare con codice invito (come Valutatore, anche anonimo).
- * Il nickname è quello univoco dell'account (modificabile dal Profilo); qui si può cambiare l'avatar.
+ * Account senza gruppi (e "Crea o unisciti" dai menu): scelta dedicata tra creare un gruppo
+ * oppure entrare con codice invito. L'anonimato è gestito solo nella singola votazione.
  */
 @Composable
 fun GroupSetupScreen(
-    nickname: String,
-    avatar: String,
     isSubmitting: Boolean,
     onBack: (() -> Unit)?,
-    onAvatarPicked: (String) -> Unit,
     onCreate: (draft: GroupDraft) -> Unit,
-    onJoin: (code: String, anonymous: Boolean) -> Unit,
+    onJoin: (code: String) -> Unit,
     onMessage: (String) -> Unit,
     onLogout: (() -> Unit)? = null
 ) {
     var createMode by rememberSaveable { mutableStateOf(true) }
     var inviteCode by rememberSaveable { mutableStateOf("") }
-    var anonymousJoin by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
     val editor = rememberSaveable(saver = GroupEditorState.Saver) { GroupEditorState.from(null) }
-    val pickAvatar = rememberImagePicker(sizePx = ImageCodec.AVATAR_SIZE_PX, onImage = onAvatarPicked, onError = onMessage)
     val pickLogo = rememberImagePicker(
         sizePx = ImageCodec.LOGO_SIZE_PX,
         onImage = { editor.logo = it },
@@ -110,7 +100,7 @@ fun GroupSetupScreen(
                             if (validationError == null) onCreate(draft)
                         } else {
                             validationError = if (inviteCode.isBlank()) "Inserisci il codice invito." else null
-                            if (validationError == null) onJoin(inviteCode, anonymousJoin)
+                            if (validationError == null) onJoin(inviteCode)
                         }
                     }
                 )
@@ -126,42 +116,6 @@ fun GroupSetupScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (onBack == null) WelcomeHero()
-
-            BentoCard(modifier = Modifier.fillMaxWidth()) {
-                SectionTitle(text = "Il tuo profilo")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PoorksAvatar(
-                        image = avatar,
-                        name = nickname.ifBlank { "Tu" },
-                        size = 68.dp,
-                        ring = PoorksBrushes.Primary
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = nickname,
-                            color = PoorksColors.TextPrimary,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (!createMode && anonymousJoin) {
-                                "In forma anonima nickname e avatar non saranno mostrati."
-                            } else {
-                                "Nickname e avatar visibili ai membri del gruppo"
-                            },
-                            color = PoorksColors.TextSecondary,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        GhostButton(
-                            text = if (avatar.isBlank()) "Carica avatar" else "Cambia avatar",
-                            onClick = pickAvatar,
-                            enabled = !isSubmitting,
-                            icon = Icons.Filled.Edit
-                        )
-                    }
-                }
-            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 ChoicePill(
@@ -186,7 +140,7 @@ fun GroupSetupScreen(
 
             if (createMode) {
                 Text(
-                    text = "Diventerai l'Amministratore: deciderai categorie, scala, bonus e soggetti da votare.",
+                    text = "Diventerai l'Amministratore. La tipologia dei soggetti e le regole anonime saranno immutabili.",
                     color = PoorksColors.TextSecondary,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -214,13 +168,6 @@ fun GroupSetupScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                ToggleRow(
-                    title = "Entra come votante anonimo",
-                    subtitle = "Nickname e avatar non saranno mostrati e i tuoi voti saranno anonimi di default.",
-                    leading = "🕵️",
-                    checked = anonymousJoin,
-                    onCheckedChange = { anonymousJoin = it }
-                )
             }
 
             validationError?.let { message ->
@@ -280,13 +227,10 @@ private fun WelcomeHero() {
 private fun GroupSetupPreview() {
     PoorksTheme {
         GroupSetupScreen(
-            nickname = "luca.rossi",
-            avatar = "",
             isSubmitting = false,
             onBack = null,
-            onAvatarPicked = {},
             onCreate = {},
-            onJoin = { _, _ -> },
+            onJoin = {},
             onMessage = {},
             onLogout = {}
         )

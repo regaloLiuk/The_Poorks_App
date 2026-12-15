@@ -30,7 +30,7 @@ import com.rankly.app.ui.theme.PoorksColors
 
 /**
  * Stories Bar dei partecipanti: il primo cerchio è "Il mio profilo", poi l'Amministratore
- * (anello oro e badge ADMIN) e gli altri membri. Gli anonimi hanno avatar generico.
+ * (anello oro e badge ADMIN) e gli altri membri.
  */
 @Composable
 fun MembersStrip(
@@ -41,8 +41,8 @@ fun MembersStrip(
     modifier: Modifier = Modifier,
     onMyProfileClick: (() -> Unit)? = null
 ) {
-    val me = members.firstOrNull { it.deviceId == myDeviceId }
-    val others = members.filterNot { it.deviceId == myDeviceId }
+    val me = members.firstOrNull { it.userId == myDeviceId }
+    val others = members.filterNot { it.userId == myDeviceId }
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -59,12 +59,12 @@ fun MembersStrip(
                 onClick = onMyProfileClick
             )
         }
-        items(others, key = { it.deviceId }) { member ->
+        items(others, key = { it.userId }) { member ->
             StoryBubble(
                 image = member.avatar,
                 name = member.displayName,
                 label = member.displayName,
-                anonymous = member.isAnonymous,
+                anonymous = false,
                 isAdmin = member.isAdmin,
                 ring = if (member.isAdmin) PoorksBrushes.Sunburst else SolidColor(PoorksColors.Outline)
             )

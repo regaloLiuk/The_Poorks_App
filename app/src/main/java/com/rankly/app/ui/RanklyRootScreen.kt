@@ -125,7 +125,7 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                     removeRoutes { true }
                     selectedTabIndex = MainTab.Dashboard.ordinal
                 }
-                UserAction.CHANGE_PASSWORD, UserAction.UPDATE_PROFILE, UserAction.UPDATE_MEMBERSHIP -> Unit
+                UserAction.CHANGE_PASSWORD, UserAction.UPDATE_PROFILE, UserAction.UPDATE_SUBJECT -> Unit
             }
         }
         showMessage(outcome.message)
@@ -170,11 +170,8 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
             )
             state.isInitialLoading -> SplashState()
             state.needsOnboarding -> GroupSetupScreen(
-                nickname = state.nickname,
-                avatar = state.avatar,
                 isSubmitting = state.isSubmitting,
                 onBack = null,
-                onAvatarPicked = viewModel::saveAvatar,
                 onCreate = viewModel::createGroup,
                 onJoin = viewModel::joinGroup,
                 onMessage = showMessage,
@@ -222,7 +219,10 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                                         isSubmitting = state.isSubmitting,
                                         onBack = ::popRoute,
                                         onRate = { navigate(Route.Rate(target.subjectId)) },
-                                        onDelete = { viewModel.deleteSubject(target.subjectId) }
+                                        onDelete = { viewModel.deleteSubject(target.subjectId) },
+                                        onEdit = { name, subtitle, avatar, sourceUrl ->
+                                            viewModel.updateSubject(target.subjectId, name, subtitle, avatar, sourceUrl)
+                                        }
                                     )
                                 }
                             }
@@ -236,33 +236,41 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                                         mode = RatingFormMode.Contribute(entry.subject),
                                         group = board.group,
                                         existingRating = board.myRating(target.subjectId, state.deviceId),
-                                        defaultAnonymous = board.myMembership?.isAnonymous == true,
+                                        defaultAnonymous = false,
                                         notes = board.ratingsFor(target.subjectId).filter { !it.note.isNullOrBlank() },
                                         members = board.members,
                                         deviceId = state.deviceId,
                                         isSubmitting = state.isSubmitting,
                                         onBack = ::popRoute,
-                                        onSubmit = { _, _, _, input -> viewModel.submitRating(target.subjectId, input) }
+                                        onSubmit = { _, _, _, _, _, input -> viewModel.submitRating(target.subjectId, input) }
                                     )
                                 }
                             }
                             is Route.CreateSubject -> {
                                 val board = state.board(target.groupId)
-                                if (board == null || !board.group.isAdmin(state.deviceId)) {
+                                if (board == null) {
                                     MissingContent(onBack = ::popRoute)
                                 } else {
                                     RatingFormScreen(
                                         mode = RatingFormMode.Create,
                                         group = board.group,
                                         existingRating = null,
-                                        defaultAnonymous = board.myMembership?.isAnonymous == true,
+                                        defaultAnonymous = false,
                                         notes = emptyList(),
                                         members = board.members,
                                         deviceId = state.deviceId,
                                         isSubmitting = state.isSubmitting,
                                         onBack = ::popRoute,
-                                        onSubmit = { name, subtitle, type, input ->
-                                            viewModel.createSubject(target.groupId, name, subtitle, type, input)
+                                        onSubmit = { name, subtitle, type, avatar, sourceUrl, input ->
+                                            viewModel.createSubject(
+                                                target.groupId,
+                                                name,
+                                                subtitle,
+                                                type,
+                                                avatar,
+                                                sourceUrl,
+                                                input
+                                            )
                                         }
                                     )
                                 }
@@ -282,11 +290,8 @@ fun RanklyRootScreen(viewModel: RanklyViewModel = viewModel()) {
                                 }
                             }
                             Route.AddGroup -> GroupSetupScreen(
-                                nickname = state.nickname,
-                                avatar = state.avatar,
                                 isSubmitting = state.isSubmitting,
                                 onBack = ::popRoute,
-                                onAvatarPicked = viewModel::saveAvatar,
                                 onCreate = viewModel::createGroup,
                                 onJoin = viewModel::joinGroup,
                                 onMessage = showMessage
@@ -342,16 +347,7 @@ private fun MainApp(
                     // Azione centrale contestuale al ruolo nel gruppo selezionato.
                     when {
                         board == null -> Unit
-                        isAdmin -> navigate(Route.CreateSubject(board.groupId))
-                        else -> {
-                            val next = board.pending.firstOrNull()?.id
-                            if (next != null) {
-                                navigate(Route.Rate(next))
-                            } else {
-                                onSelectTab(MainTab.Pending)
-                                showMessage("Nessun soggetto in attesa del tuo voto.")
-                            }
-                        }
+                        else -> navigate(Route.CreateSubject(board.groupId))
                     }
                 }
             )
@@ -397,7 +393,6 @@ private fun MainApp(
                             onManage = { navigate(Route.GroupSettings(board.groupId)) },
                             onLeave = { viewModel.leaveGroup(board.groupId) },
                             onAddGroup = { navigate(Route.AddGroup) },
-                            onToggleAnonymous = { viewModel.setMembershipAnonymous(board.groupId, it) },
                             onMessage = showMessage
                         )
                         MainTab.Profile -> ProfileScreen(

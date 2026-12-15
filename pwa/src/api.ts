@@ -8,20 +8,15 @@ export async function currentAccount(): Promise<AccountProfile | null> {
   return (data as AccountProfile | null) ?? null;
 }
 
-/**
- * Crea l'account e lo collega alla sessione corrente. Senza codice il database conserva i gruppi
- * e i voti della sessione (versione senza account); con il codice di recupero importa quel profilo.
- */
+/** Crea l'account e lo collega alla sessione corrente. */
 export async function registerAccount(
   nickname: string,
   password: string,
-  recoveryCode: string,
 ): Promise<AccountProfile> {
   const { data, error } = await requireSupabase().rpc("register_account", {
     p_nickname: nickname.trim(),
     p_password: password,
     p_avatar_data: null,
-    p_recovery_code: recoveryCode.trim() || null,
   });
   if (error) throw error;
   if (!data) throw new Error("Registrazione non riuscita: riprova.");
@@ -69,7 +64,7 @@ export async function loadMemberGroups(userId: string): Promise<Group[]> {
   const memberships = await requireSupabase()
     .from("group_members")
     .select("group_id")
-    .eq("device_id", userId);
+    .eq("user_id", userId);
   if (memberships.error) throw memberships.error;
 
   const rows = (memberships.data ?? []) as Array<{ group_id: string }>;
@@ -81,19 +76,43 @@ export async function loadMemberGroups(userId: string): Promise<Group[]> {
   return (groups.data ?? []) as Group[];
 }
 
-export async function joinGroup(code: string, profile: Profile): Promise<Group> {
+export async function joinGroup(code: string): Promise<Group> {
   const { data, error } = await requireSupabase().rpc("join_group_by_invite_code", {
     p_invite_code: code.trim().toUpperCase(),
-    p_nickname: profile.anonymous ? null : profile.nickname,
-    p_avatar_data: null,
-    p_anonymous: profile.anonymous,
-    p_device_id: profile.deviceId,
   });
 
   if (error) throw error;
   const group = Array.isArray(data) ? data[0] : data;
   if (!group) throw new Error("Gruppo non trovato.");
   return group as Group;
+}
+
+export async function createGroup(input: {
+  name: string;
+  subjectType: "REAL" | "FICTIONAL";
+  allowAnonymousRatings: boolean;
+  countAnonymousInResults: boolean;
+  categories: string[];
+  bonuses: Array<{ name: string; value: number }>;
+  scoreMax: number;
+  scoreStep: number;
+  commentsEnabled: boolean;
+}): Promise<Group> {
+  const { data, error } = await requireSupabase().rpc("create_group", {
+    p_name: input.name,
+    p_subject_type: input.subjectType,
+    p_allow_anonymous_ratings: input.allowAnonymousRatings,
+    p_count_anonymous_in_results: input.countAnonymousInResults,
+    p_categories: input.categories,
+    p_bonuses: input.bonuses,
+    p_score_max: input.scoreMax,
+    p_score_step: input.scoreStep,
+    p_logo_uri: null,
+    p_comments_enabled: input.commentsEnabled,
+  });
+  if (error) throw error;
+  if (!data) throw new Error("Creazione gruppo non riuscita.");
+  return data as Group;
 }
 
 export async function loadGroupData(groupId: string): Promise<{
@@ -108,7 +127,7 @@ export async function loadGroupData(groupId: string): Promise<{
       .eq("group_id", groupId)
       .order("created_at", { ascending: true }),
     requireSupabase()
-      .from("group_members")
+      .from("group_member_profiles")
       .select("*")
       .eq("group_id", groupId)
       .order("joined_at", { ascending: true }),
@@ -144,21 +163,22 @@ export async function saveRating(
   scores: number[],
   awardedBonuses: number[],
   note: string,
+  anonymous: boolean,
 ): Promise<void> {
   const { error } = await requireSupabase()
     .from("ratings")
     .upsert(
       {
         subject_instance_id: subject.id,
-        device_id: profile.deviceId,
-        author_nickname: profile.anonymous ? null : profile.nickname,
-        is_anonymous: profile.anonymous,
+        user_id: profile.userId,
+        author_nickname: anonymous ? null : profile.nickname,
+        is_anonymous: anonymous,
         scores,
         awarded_bonuses: awardedBonuses,
         note: note.trim() || null,
         updated_at: new Date().toISOString(),
       },
-      { onConflict: "subject_instance_id,device_id" },
+      { onConflict: "subject_instance_id,user_id" },
     );
   if (error) throw error;
 }
@@ -169,6 +189,8 @@ export async function createSubject(
   name: string,
   subtitle: string,
   subjectType: "REAL" | "FICTIONAL",
+  avatarData: string | null,
+  sourceUrl: string | null,
 ): Promise<Subject> {
   const { data, error } = await requireSupabase()
     .from("subject_instances")
@@ -177,8 +199,32 @@ export async function createSubject(
       name: name.trim(),
       subtitle: subtitle.trim() || null,
       subject_type: subjectType,
-      created_by_device_id: profile.deviceId,
+      avatar_data: avatarData,
+      source_url: sourceUrl,
+      created_by_user_id: profile.userId,
     })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as Subject;
+}
+
+export async function updateSubject(
+  subjectId: string,
+  name: string,
+  subtitle: string,
+  avatarData: string | null,
+  sourceUrl: string | null,
+): Promise<Subject> {
+  const { data, error } = await requireSupabase()
+    .from("subject_instances")
+    .update({
+      name: name.trim(),
+      subtitle: subtitle.trim() || null,
+      avatar_data: avatarData,
+      source_url: sourceUrl,
+    })
+    .eq("id", subjectId)
     .select()
     .single();
   if (error) throw error;

@@ -4,7 +4,7 @@ Schermata personale per gestire il proprio account (nickname univoco + password)
 
 ## Struttura e Layout
 * **Identità dell'account:**
-  * Avatar personalizzabile, salvato sull'account e mostrato nei gruppi in cui non si partecipa in forma anonima.
+  * Avatar personalizzabile, salvato sull'account e mostrato nei gruppi.
   * Campo editabile per il **nickname**: è univoco in tutta l'app (senza distinzione tra maiuscole e minuscole), viene verificato da Supabase e aggiornato in tutti i gruppi e nelle note non anonime.
   * Visualizzazione informativa del proprio ID account (abbreviato, con opzione di copia per supporto/debug).
 * **Riepilogo Attività:**

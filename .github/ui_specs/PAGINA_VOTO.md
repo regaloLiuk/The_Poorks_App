@@ -3,7 +3,7 @@
 Schermata centrale per assegnare i punteggi a un soggetto, consultarne il breakdown e leggere le note del gruppo.
 
 ## Permessi per Ruolo
-* **Amministratore (`RatingFormMode.Create`):** Quando crea un nuovo soggetto, definisce Nome, contesto facoltativo e Tipologia (`REALE` / `FANTASIA`) e assegna il primo voto. Categorie e bonus sono quelli configurati nel gruppo.
+* **Tutti i membri (`RatingFormMode.Create`):** Quando creano un nuovo soggetto, definiscono Nome, contesto facoltativo, avatar e fonte esterna facoltativi; la tipologia è vincolata a quella del gruppo. Assegnano il primo voto. Categorie e bonus sono quelli configurati nel gruppo.
 * **Valutatore e Amministratore (`RatingFormMode.Contribute`):** Su un soggetto già esistente, nome, tipologia, categorie e bonus sono bloccati in sola lettura (`enabled = false` con icona lucchetto). L'utente può modificare solo i propri voti e la propria nota.
 
 ## Struttura e Layout
@@ -21,7 +21,7 @@ Schermata centrale per assegnare i punteggi a un soggetto, consultarne il breakd
   * **Totale Calcolato Live:** Pillola in grande evidenza che mostra la somma aggiornata in tempo reale (es. `TOTALE: 9,5 / 11` con `Voto 8,5 / 10` e `Bonus +1`).
 * **Note e Privacy:**
   * Campo testo multi-riga per la nota della valutazione (max 280 caratteri).
-  * Switch **`Voto Anonimo`** (se attivo, il nome dell'autore viene oscurato come `"Utente Anonimo"` nel feed del gruppo).
+  * Switch **`Voto Anonimo`** per la singola votazione; il gruppo può impedirlo oppure consentirlo ma escluderlo dal risultato finale.
   * Pulsante primario **`SALVA VALUTAZIONE`**.
 * **Social Notes Wall (Sotto il form in modalità `Contribute`):**
   * Elenco delle note pubblicate dagli altri membri del gruppo per quel soggetto, con avatar, nickname (o `"Utente Anonimo"`), punteggio assegnato e testo della nota.

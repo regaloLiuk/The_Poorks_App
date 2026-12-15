@@ -23,9 +23,7 @@ private val Context.dataStore by preferencesDataStore(name = "rankly_user_prefs"
 class UserPreferencesManager(private val context: Context) {
 
     companion object {
-        // Il nome storico "user_device_id" è conservato: ora contiene l'ID dell'account
-        // (user_accounts.user_id), lo stesso salvato nelle colonne device_id su Supabase.
-        private val KEY_DEVICE_ID = stringPreferencesKey("user_device_id")
+        private val KEY_USER_ID = stringPreferencesKey("user_id")
         private val KEY_SIGNED_IN = booleanPreferencesKey("account_signed_in")
         private val KEY_NICKNAME = stringPreferencesKey("local_nickname")
         private val KEY_AVATAR_URI = stringPreferencesKey("local_avatar_uri")
@@ -36,7 +34,7 @@ class UserPreferencesManager(private val context: Context) {
     /** ID dell'account con cui il dispositivo ha effettuato l'accesso, oppure null. */
     suspend fun getAccountUserId(): String? {
         val prefs = context.dataStore.data.first()
-        return prefs[KEY_DEVICE_ID]?.takeIf { prefs[KEY_SIGNED_IN] == true && it.isNotBlank() }
+        return prefs[KEY_USER_ID]?.takeIf { prefs[KEY_SIGNED_IN] == true && it.isNotBlank() }
     }
 
     /**
@@ -46,7 +44,7 @@ class UserPreferencesManager(private val context: Context) {
     suspend fun hasLegacyProfile(): Boolean {
         val prefs = context.dataStore.data.first()
         return prefs[KEY_SIGNED_IN] != true &&
-            (!prefs[KEY_DEVICE_ID].isNullOrBlank() || !prefs[KEY_JOINED_GROUP_CODES].isNullOrEmpty())
+            (!prefs[KEY_USER_ID].isNullOrBlank() || !prefs[KEY_JOINED_GROUP_CODES].isNullOrEmpty())
     }
 
     /**
@@ -55,11 +53,11 @@ class UserPreferencesManager(private val context: Context) {
      */
     suspend fun saveAccount(account: AccountProfile) {
         context.dataStore.edit { prefs ->
-            if (prefs[KEY_DEVICE_ID] != account.userId) {
+            if (prefs[KEY_USER_ID] != account.userId) {
                 prefs.remove(KEY_JOINED_GROUP_CODES)
                 prefs.remove(KEY_SELECTED_GROUP_CODE)
             }
-            prefs[KEY_DEVICE_ID] = account.userId
+            prefs[KEY_USER_ID] = account.userId
             prefs[KEY_SIGNED_IN] = true
             prefs[KEY_NICKNAME] = account.nickname
             prefs[KEY_AVATAR_URI] = account.avatarData.orEmpty()
@@ -69,7 +67,7 @@ class UserPreferencesManager(private val context: Context) {
     /** Logout: rimuove dal dispositivo account, profilo e gruppi salvati. */
     suspend fun clearAccount() {
         context.dataStore.edit { prefs ->
-            prefs.remove(KEY_DEVICE_ID)
+            prefs.remove(KEY_USER_ID)
             prefs.remove(KEY_SIGNED_IN)
             prefs.remove(KEY_NICKNAME)
             prefs.remove(KEY_AVATAR_URI)

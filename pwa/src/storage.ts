@@ -10,11 +10,10 @@ export function loadProfile(): Profile | null {
 
   try {
     const profile = JSON.parse(raw) as Partial<Profile>;
-    if (!profile.deviceId || typeof profile.nickname !== "string") return null;
+    if (!profile.userId || typeof profile.nickname !== "string") return null;
     return {
-      deviceId: profile.deviceId,
+      userId: profile.userId,
       nickname: profile.nickname,
-      anonymous: profile.anonymous === true,
       account: profile.account === true,
     };
   } catch {
@@ -33,12 +32,11 @@ export function saveProfile(profile: Profile): void {
  */
 export function saveAccountProfile(account: AccountProfile): Profile {
   const previous = loadProfile();
-  const sameIdentity = previous?.deviceId === account.user_id;
+  const sameIdentity = previous?.userId === account.user_id;
   if (!sameIdentity) localStorage.removeItem(GROUPS_KEY);
   const profile: Profile = {
-    deviceId: account.user_id,
+    userId: account.user_id,
     nickname: account.nickname,
-    anonymous: sameIdentity && previous?.anonymous === true,
     account: true,
   };
   saveProfile(profile);

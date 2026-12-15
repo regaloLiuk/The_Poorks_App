@@ -61,7 +61,7 @@ sealed interface Route {
         override val key: String get() = "rate|$subjectId"
     }
 
-    /** Pagina Voto in modalità Create (solo Amministratore). */
+    /** Pagina Voto in modalità Create (tutti i membri del gruppo). */
     data class CreateSubject(val groupId: String) : Route {
         override val key: String get() = "create|$groupId"
     }
@@ -107,7 +107,7 @@ enum class MainTab(val label: String) {
 
 /**
  * Bottom Bar flottante: Classifica | Da votare (badge pendenti) | + | Gruppo | Profilo.
- * Il "+" propone un soggetto se l'utente è Amministratore, altrimenti apre il primo da votare.
+ * Il "+" propone sempre un soggetto; il primo da votare resta accessibile dalla tab dedicata.
  */
 @Composable
 fun PoorksBottomBar(
@@ -191,7 +191,7 @@ private fun NavItem(
 
 @Composable
 private fun CenterAction(isAdmin: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val description = if (isAdmin) "Proponi un nuovo soggetto" else "Vota il prossimo soggetto"
+    val description = "Proponi un nuovo soggetto"
     Box(modifier = modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier

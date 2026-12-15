@@ -4,6 +4,7 @@ import com.rankly.app.domain.model.Rating
 import com.rankly.app.domain.model.RatingUpsert
 import com.rankly.app.domain.model.SubjectInsert
 import com.rankly.app.domain.model.SubjectInstance
+import com.rankly.app.domain.model.SubjectUpdate
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
 
@@ -41,11 +42,11 @@ class RatingRepository {
                 .decodeList<Rating>()
         }
 
-    /** Tutti i voti espressi da questo dispositivo (statistiche personali, inclusi gli anonimi). */
-    suspend fun ratingsByDevice(deviceId: String): List<Rating> =
+    /** Tutti i voti espressi da questo account (statistiche personali, inclusi gli anonimi). */
+    suspend fun ratingsByUser(userId: String): List<Rating> =
         client.from(RATINGS)
             .select {
-                filter { eq("device_id", deviceId) }
+                filter { eq("user_id", userId) }
                 order("updated_at", Order.DESCENDING)
             }
             .decodeList()
@@ -70,6 +71,14 @@ class RatingRepository {
             .insert(insert) { select() }
             .decodeSingle()
 
+    suspend fun updateSubject(subjectId: String, update: SubjectUpdate): SubjectInstance =
+        client.from(SUBJECTS)
+            .update(update) {
+                select()
+                filter { eq("id", subjectId) }
+            }
+            .decodeSingle()
+
     /** Elimina un soggetto: i voti collegati vengono rimossi dal vincolo ON DELETE CASCADE. */
     suspend fun deleteSubject(subjectId: String) {
         client.from(SUBJECTS).delete {
@@ -77,10 +86,10 @@ class RatingRepository {
         }
     }
 
-    /** Inserisce o aggiorna il voto del dispositivo (vincolo `subject_instance_id, device_id`). */
+    /** Inserisce o aggiorna il voto dell'account (vincolo `subject_instance_id, user_id`). */
     suspend fun upsertRating(rating: RatingUpsert) {
         client.from(RATINGS).upsert(rating) {
-            onConflict = "subject_instance_id,device_id"
+            onConflict = "subject_instance_id,user_id"
         }
     }
 

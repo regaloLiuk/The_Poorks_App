@@ -25,7 +25,7 @@
         - ... 
     questi campi saranno poi modificabili solamente dall'amministratore del gruppo nella pagina apposta per la gesione dei gruppi.
 ## Unione a gruppo voto
-    se l'utente sceglie di unirsi ad un gruppo gia esistente, tramite codice invito, dovrà scegliere un nickname oppure entrare come votante anonimo.
+    se l'utente sceglie di unirsi ad un gruppo già esistente tramite codice invito, entra con l'account corrente; l'anonimato si sceglie solo nella singola votazione.
     inoltre può avere la possibilità di aggiungere un suo avatar o un icona che lo rappresenterà all'interno della dashboard
 ## Dashboard
     dopo che l'untete ha creato o si è aggiunto ad un greuppo di votazioni si aprirà la dashboard del gruppo votazioni con la seguente struttura:

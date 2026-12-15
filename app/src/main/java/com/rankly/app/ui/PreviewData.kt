@@ -20,7 +20,8 @@ internal object PreviewData {
         id = "group-1",
         inviteCode = "POORK-7KQ2MX",
         name = "Cinefili & Serie TV",
-        createdByDeviceId = ADMIN,
+        ownerUserId = ADMIN,
+        subjectType = SubjectType.FICTIONAL,
         categories = listOf("Recitazione", "Carisma"),
         bonuses = listOf(BonusDefinition(name = "Iconico", value = 1.0)),
         scoreMax = 10.0,
@@ -34,7 +35,7 @@ internal object PreviewData {
             name = "Walter White",
             subtitle = "Breaking Bad",
             subjectType = SubjectType.FICTIONAL,
-            createdByDeviceId = ADMIN,
+            createdByUserId = ADMIN,
             createdAt = "2026-12-01T10:00:00+00:00"
         ),
         SubjectInstance(
@@ -42,7 +43,7 @@ internal object PreviewData {
             groupId = "group-1",
             name = "Keanu Reeves",
             subjectType = SubjectType.REAL,
-            createdByDeviceId = ADMIN,
+            createdByUserId = ADMIN,
             createdAt = "2026-12-02T10:00:00+00:00"
         ),
         SubjectInstance(
@@ -51,7 +52,7 @@ internal object PreviewData {
             name = "Severus Piton",
             subtitle = "Harry Potter",
             subjectType = SubjectType.FICTIONAL,
-            createdByDeviceId = ADMIN,
+            createdByUserId = ADMIN,
             createdAt = "2026-12-03T10:00:00+00:00"
         ),
         SubjectInstance(
@@ -60,7 +61,7 @@ internal object PreviewData {
             name = "Pedro Pascal",
             subtitle = "The Last of Us",
             subjectType = SubjectType.REAL,
-            createdByDeviceId = ADMIN,
+            createdByUserId = ADMIN,
             createdAt = "2026-12-10T10:00:00+00:00"
         )
     )
@@ -69,7 +70,7 @@ internal object PreviewData {
         Rating(
             id = "r1",
             subjectInstanceId = "s-walter",
-            deviceId = ADMIN,
+            userId = ADMIN,
             authorNickname = "Marco",
             scores = listOf(10.0, 10.0),
             awardedBonuses = listOf(0),
@@ -79,7 +80,7 @@ internal object PreviewData {
         Rating(
             id = "r2",
             subjectInstanceId = "s-walter",
-            deviceId = ME,
+            userId = ME,
             isAnonymous = true,
             scores = listOf(9.0, 9.5),
             awardedBonuses = listOf(0),
@@ -89,7 +90,7 @@ internal object PreviewData {
         Rating(
             id = "r3",
             subjectInstanceId = "s-keanu",
-            deviceId = ADMIN,
+            userId = ADMIN,
             authorNickname = "Marco",
             scores = listOf(9.0, 10.0),
             updatedAt = "2026-12-09T18:00:00+00:00"
@@ -97,7 +98,7 @@ internal object PreviewData {
         Rating(
             id = "r4",
             subjectInstanceId = "s-piton",
-            deviceId = ADMIN,
+            userId = ADMIN,
             authorNickname = "Marco",
             scores = listOf(8.0, 8.0),
             awardedBonuses = listOf(0),
@@ -107,10 +108,10 @@ internal object PreviewData {
     )
 
     private val memberships = listOf(
-        GroupMembership(groupId = "group-1", deviceId = ADMIN, nickname = "Marco"),
-        GroupMembership(groupId = "group-1", deviceId = ME, nickname = "Luca"),
-        GroupMembership(groupId = "group-1", deviceId = "device-giulia", nickname = "Giulia"),
-        GroupMembership(groupId = "group-1", deviceId = "device-anon", isAnonymous = true)
+        GroupMembership(groupId = "group-1", userId = ADMIN, nickname = "Marco"),
+        GroupMembership(groupId = "group-1", userId = ME, nickname = "Luca"),
+        GroupMembership(groupId = "group-1", userId = "device-giulia", nickname = "Giulia"),
+        GroupMembership(groupId = "group-1", userId = "device-anon", nickname = "Anonimo")
     )
 
     val board: GroupBoard by lazy {
@@ -120,8 +121,8 @@ internal object PreviewData {
             entries = ScoreEngine.rank(subjects, bySubject, group.scoring),
             ratingsBySubject = bySubject,
             members = MemberResolver.resolve(group, memberships, ratings),
-            pending = subjects.filter { subject -> ratings.none { it.subjectInstanceId == subject.id && it.deviceId == ME } },
-            myMembership = memberships.first { it.deviceId == ME },
+            pending = subjects.filter { subject -> ratings.none { it.subjectInstanceId == subject.id && it.userId == ME } },
+            myMembership = memberships.first { it.userId == ME },
             totalVotes = ratings.size
         )
     }
@@ -137,7 +138,7 @@ internal object PreviewData {
             selectedGroupCode = group.inviteCode,
             groups = listOf(group),
             boards = mapOf(group.id.orEmpty() to board),
-            personalVotes = ratings.filter { it.deviceId == ME }.mapNotNull { rating ->
+            personalVotes = ratings.filter { it.userId == ME }.mapNotNull { rating ->
                 val subject = subjects.firstOrNull { it.id == rating.subjectInstanceId } ?: return@mapNotNull null
                 PersonalVote(
                     subject = subject,

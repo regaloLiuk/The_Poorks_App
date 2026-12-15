@@ -221,7 +221,7 @@ fun ProfileScreen(
                 )
             }
         }
-        items(votes, key = { it.rating.id ?: "${it.subject.id}-${it.rating.deviceId}" }) { vote ->
+        items(votes, key = { it.rating.id ?: "${it.subject.id}-${it.rating.userId}" }) { vote ->
             PersonalVoteRow(
                 vote = vote,
                 onClick = if (vote.isInJoinedGroup) {

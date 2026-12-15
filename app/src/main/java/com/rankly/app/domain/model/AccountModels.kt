@@ -7,7 +7,8 @@ import kotlinx.serialization.Serializable
  * Profilo pubblico dell'account restituito dalle RPC Supabase (`register_account`,
  * `login_account`, `current_account`, ...). L'hash della password non lascia mai il database.
  *
- * [userId] è l'identità stabile salvata nelle colonne `device_id` / `created_by_device_id`:
+ * [userId] è l'identità stabile salvata nelle colonne `owner_user_id`, `user_id` e
+ * `created_by_user_id`:
  * è la stessa su app Android e PWA, quindi ruoli e voti seguono l'utente su ogni dispositivo.
  */
 @Serializable

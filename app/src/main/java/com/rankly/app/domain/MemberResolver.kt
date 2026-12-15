@@ -14,9 +14,9 @@ object MemberResolver {
     const val ADMIN_FALLBACK_NAME = "Amministratore"
 
     /**
-     * Unisce le righe di `group_members` con i dispositivi che hanno votato (per i dati
-     * precedenti alla tabella membri) e con l'Amministratore, che è sempre presente.
-     * Il flag [GroupMember.isAdmin] deriva sempre da `created_by_device_id`, quindi
+     * Unisce le righe di `group_members` con gli account che hanno votato e con
+     * l'Amministratore, che è sempre presente.
+     * Il flag [GroupMember.isAdmin] deriva sempre da `owner_user_id`, quindi
      * l'Amministratore non perde il badge quando vota.
      */
     fun resolve(
@@ -24,41 +24,40 @@ object MemberResolver {
         memberships: List<GroupMembership>,
         ratings: List<Rating>
     ): List<GroupMember> {
-        val adminId = group.createdByDeviceId
+        val adminId = group.ownerUserId
         val members = linkedMapOf<String, GroupMember>()
         memberships.forEach { row ->
-            members[row.deviceId] = GroupMember(
-                deviceId = row.deviceId,
-                displayName = displayName(row.isAnonymous, row.nickname, row.deviceId == adminId),
-                avatar = row.avatarData?.takeIf { !row.isAnonymous && it.isNotBlank() },
-                isAdmin = row.deviceId == adminId,
-                isAnonymous = row.isAnonymous
+            members[row.userId] = GroupMember(
+                userId = row.userId,
+                displayName = displayName(row.nickname, row.userId == adminId),
+                avatar = row.avatarData?.takeIf { it.isNotBlank() },
+                isAdmin = row.userId == adminId
             )
         }
-        // Per ogni dispositivo senza riga membro conta lo stato del voto più recente.
+        // Per ogni account senza riga membro conta lo stato del voto più recente.
         ratings.sortedByDescending { it.updatedAt.orEmpty() }.forEach { rating ->
-            if (rating.deviceId !in members) {
-                members[rating.deviceId] = GroupMember(
-                    deviceId = rating.deviceId,
-                    displayName = displayName(rating.isAnonymous, rating.authorNickname, rating.deviceId == adminId),
-                    isAdmin = rating.deviceId == adminId,
-                    isAnonymous = rating.isAnonymous
+            if (rating.userId !in members) {
+                members[rating.userId] = GroupMember(
+                    userId = rating.userId,
+                    displayName = if (rating.isAnonymous) ANONYMOUS_NAME else displayName(
+                        rating.authorNickname,
+                        rating.userId == adminId
+                    ),
+                    isAdmin = rating.userId == adminId
                 )
             }
         }
         if (adminId.isNotBlank() && adminId !in members) {
-            members[adminId] = GroupMember(deviceId = adminId, displayName = ADMIN_FALLBACK_NAME, isAdmin = true)
+            members[adminId] = GroupMember(userId = adminId, displayName = ADMIN_FALLBACK_NAME, isAdmin = true)
         }
         return members.values.sortedWith(
             compareByDescending<GroupMember> { it.isAdmin }
-                .thenBy { it.isAnonymous }
                 .thenBy { it.displayName.lowercase() }
         )
     }
 
     /** Nome pubblico: "Utente Anonimo" se anonimo, altrimenti il nickname o un fallback neutro. */
-    fun displayName(isAnonymous: Boolean, nickname: String?, isAdmin: Boolean): String = when {
-        isAnonymous -> ANONYMOUS_NAME
+    fun displayName(nickname: String?, isAdmin: Boolean): String = when {
         !nickname.isNullOrBlank() -> nickname.trim()
         isAdmin -> ADMIN_FALLBACK_NAME
         else -> MEMBER_FALLBACK_NAME
@@ -66,5 +65,5 @@ object MemberResolver {
 
     /** Autore mostrato nel Social Notes Wall. */
     fun noteAuthor(rating: Rating): String =
-        displayName(rating.isAnonymous, rating.authorNickname, isAdmin = false)
+        if (rating.isAnonymous) ANONYMOUS_NAME else displayName(rating.authorNickname, isAdmin = false)
 }

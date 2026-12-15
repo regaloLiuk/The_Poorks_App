@@ -1,6 +1,7 @@
 import "./styles.css";
 import {
   changeAccountPassword,
+  createGroup,
   createSubject,
   currentAccount,
   joinGroup,
@@ -11,6 +12,7 @@ import {
   registerAccount,
   saveRating,
   updateAccountNickname,
+  updateSubject,
 } from "./api";
 import {
   MAX_NICKNAME_LENGTH,
@@ -34,7 +36,7 @@ import {
 import { baseScore, bonusPoints, formatScore, totalScore } from "./score";
 import type { AccountProfile, Group, Member, Profile, Rating, Subject } from "./types";
 
-type View = "dashboard" | "pending" | "rating" | "group" | "profile" | "join";
+type View = "dashboard" | "pending" | "rating" | "group" | "profile" | "setup";
 type AuthMode = "login" | "register";
 
 interface AppState {
@@ -53,6 +55,7 @@ interface AppState {
   ratings: Rating[];
   members: Member[];
   view: View;
+  groupSetupMode: "create" | "join";
   selectedSubjectId: string | null;
   loading: boolean;
   /** Errore dei form, mostrato sotto al form stesso. */
@@ -80,6 +83,7 @@ const state: AppState = {
   ratings: [],
   members: [],
   view: "dashboard",
+  groupSetupMode: "create",
   selectedSubjectId: null,
   loading: false,
   error: "",
@@ -96,13 +100,23 @@ function selectedSubject(): Subject | undefined {
 }
 
 function isAdmin(group: Group): boolean {
-  return group.created_by_device_id === state.profile?.deviceId;
+  return group.owner_user_id === state.profile?.userId;
 }
 
 function escapeHtml(value: string): string {
   const element = document.createElement("span");
   element.textContent = value;
   return element.innerHTML;
+}
+
+function readImageFile(file: File | null): Promise<string | null> {
+  if (!file) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => reject(reader.error ?? new Error("Impossibile leggere l'immagine."));
+    reader.readAsDataURL(file);
+  });
 }
 
 /** Messaggio leggibile per errori Supabase/PostgREST, di rete o di validazione. */
@@ -131,7 +145,9 @@ function ratingsFor(subjectId: string): Rating[] {
 function ranking(group: Group): Array<{ subject: Subject; ratings: Rating[]; average: number }> {
   return state.subjects
     .map((subject) => {
-      const ratings = ratingsFor(subject.id);
+      const ratings = ratingsFor(subject.id).filter(
+        (rating) => group.count_anonymous_in_results || !rating.is_anonymous,
+      );
       const average = ratings.length
         ? ratings.reduce((sum, rating) => sum + totalScore(rating, group), 0) / ratings.length
         : 0;
@@ -149,7 +165,7 @@ function renderShell(content: string): string {
   const pendingCount = group
     ? state.subjects.filter(
         (subject) => !state.ratings.some((rating) =>
-          rating.subject_instance_id === subject.id && rating.device_id === state.profile?.deviceId),
+          rating.subject_instance_id === subject.id && rating.user_id === state.profile?.userId),
       ).length
     : 0;
 
@@ -170,7 +186,7 @@ function renderShell(content: string): string {
         <nav class="bottom-nav" aria-label="Navigazione principale">
           <button data-view="dashboard" class="${state.view === "dashboard" ? "active" : ""}">Classifica</button>
           <button data-view="pending" class="${state.view === "pending" ? "active" : ""}">Da votare${pendingCount ? `<span>${pendingCount}</span>` : ""}</button>
-          <button data-view="rating" class="create ${state.view === "rating" ? "active" : ""}" aria-label="${isAdmin(group) ? "Nuovo soggetto" : "Vota"}">+</button>
+          <button data-view="rating" class="create ${state.view === "rating" ? "active" : ""}" aria-label="Nuovo soggetto">+</button>
           <button data-view="group" class="${state.view === "group" ? "active" : ""}">Gruppo</button>
           <button data-view="profile" class="${state.view === "profile" ? "active" : ""}">Profilo</button>
         </nav>` : ""}
@@ -227,13 +243,8 @@ function renderAuth(): string {
         ${register ? `
           <label>Conferma password
             <input name="confirmation" type="password" autocomplete="new-password" maxlength="${MAX_PASSWORD_LENGTH}" />
-          </label>
-          <details>
-            <summary>Hai un codice di recupero della versione precedente?</summary>
-            <label>Codice di recupero <small>facoltativo: importa i gruppi e i voti salvati con il codice</small>
-              <input name="recoveryCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="48" placeholder="A1B2-C3D4-…" />
-            </label>
-          </details>` : ""}
+          </label>` : ""
+        }
         <button class="primary" type="submit" ${state.loading ? "disabled" : ""}>${state.loading ? "Attendere..." : register ? "Crea account" : "Accedi"}</button>
         ${!register && state.legacyProfile ? `<p class="muted">Accedendo a un account esistente, i gruppi e i voti di questo browser non verranno trasferiti.</p>` : ""}
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
@@ -241,34 +252,50 @@ function renderAuth(): string {
     </section>`;
 }
 
-/** Ingresso in un gruppo con codice invito: si partecipa con il nickname dell'account o in forma anonima. */
-function renderJoin(): string {
+/** Scelta dedicata: crea un gruppo oppure entra con codice invito. */
+function renderGroupSetup(): string {
   const profile = state.profile;
   if (!profile) return renderAuth();
   const hasGroups = state.groups.length > 0;
+  const create = state.groupSetupMode === "create";
   return renderShell(`
-    <section class="section-heading"><div><p class="eyebrow">GRUPPI</p><h2>Unisciti a un gruppo</h2></div></section>
-    <form id="join-form" class="card form-stack">
-      <p class="muted">Inserisci il codice invito condiviso dall'Amministratore: parteciperai come <strong>${escapeHtml(profile.nickname)}</strong>.</p>
-      <label>Codice invito
-        <input name="code" maxlength="12" required placeholder="POORK-XXXXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
-      </label>
-      <label class="check-row">
-        <input type="checkbox" name="anonymous" ${profile.anonymous ? "checked" : ""} />
-        <span>Partecipa in forma anonima</span>
-      </label>
-      <button class="primary" type="submit">Entra nel gruppo</button>
+    <section class="section-heading"><div><p class="eyebrow">GRUPPI</p><h2>${create ? "Crea un gruppo" : "Unisciti a un gruppo"}</h2></div></section>
+    <div class="auth-tabs">
+      <button type="button" data-group-mode="create" class="${create ? "active" : ""}">Crea</button>
+      <button type="button" data-group-mode="join" class="${create ? "" : "active"}">Unisciti</button>
+    </div>
+    ${create ? `
+      <form id="create-group-form" class="card form-stack">
+        <label>Nome del gruppo<input name="name" maxlength="80" required /></label>
+        <fieldset>
+          <legend>Tipologia dei soggetti</legend>
+          <label class="check-row"><input type="radio" name="subjectType" value="FICTIONAL" checked /><span>Personaggi di fantasia</span></label>
+          <label class="check-row"><input type="radio" name="subjectType" value="REAL" /><span>Persone reali</span></label>
+        </fieldset>
+        <label>Categorie <small>da 1 a 5, separate da virgola</small><input name="categories" required value="Recitazione, Carisma" /></label>
+        <label>Scala massima<input name="scoreMax" type="number" min="1" max="100" step="1" value="10" required /></label>
+        <label>Passo<select name="scoreStep"><option value="0.5">0,5</option><option value="1">1</option></select></label>
+        <label>Bonus facoltativo <small>nome e valore separati da ":". Es. Iconico:1</small><input name="bonus" value="Iconico:1" /></label>
+        <label class="check-row"><input type="checkbox" name="allowAnonymous" checked /><span>Accetta votazioni anonime</span></label>
+        <label class="check-row"><input type="checkbox" name="countAnonymous" checked /><span>Includi i voti anonimi nel risultato</span></label>
+        <label class="check-row"><input type="checkbox" name="comments" checked /><span>Abilita note e commenti</span></label>
+        <button class="primary" type="submit">Crea gruppo</button>
+      </form>` : `
+      <form id="join-form" class="card form-stack">
+        <p class="muted">Inserisci il codice invito condiviso dall'Amministratore: parteciperai come <strong>${escapeHtml(profile.nickname)}</strong>.</p>
+        <label>Codice invito<input name="code" maxlength="12" required placeholder="POORK-XXXXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" /></label>
+        <button class="primary" type="submit">Entra nel gruppo</button>
+      </form>`}
       ${hasGroups
         ? `<button class="ghost" type="button" data-view="dashboard">Annulla</button>`
         : `<button class="ghost danger" type="button" data-action="logout">Esci dall'account</button>`}
       ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
-    </form>
   `);
 }
 
 function renderDashboard(): string {
   const group = selectedGroup();
-  if (!group) return renderJoin();
+  if (!group) return renderGroupSetup();
   const entries = ranking(group);
   return renderShell(`
     <section class="section-heading">
@@ -279,8 +306,8 @@ function renderDashboard(): string {
       <section class="members-strip" aria-label="Membri">
         ${state.members.map((member) => `
           <div class="member">
-            <span>${member.is_anonymous ? "A" : escapeHtml(member.nickname?.slice(0, 1) ?? "?")}</span>
-            <small>${member.is_anonymous ? "Utente Anonimo" : escapeHtml(member.nickname ?? "Membro")}</small>
+            <span>${escapeHtml(member.nickname?.slice(0, 1) ?? "?")}</span>
+            <small>${escapeHtml(member.nickname ?? "Membro")}</small>
           </div>`).join("")}
       </section>` : ""}
     <section class="card-list">
@@ -298,7 +325,7 @@ function renderDashboard(): string {
             </span>
             <span class="score">${hasVotes ? formatScore(average) : "—"}<small>/ ${formatScore(max)}</small></span>
           </button>`;
-      }).join("") : `<div class="empty card"><h3>Nessun soggetto</h3><p>${isAdmin(group) ? "Proponi il primo soggetto dal pulsante +." : "Attendi che l'Amministratore aggiunga un soggetto."}</p></div>`}
+      }).join("") : `<div class="empty card"><h3>Nessun soggetto</h3><p>Proponi il primo soggetto dal pulsante +.</p></div>`}
     </section>
   `);
 }
@@ -308,7 +335,7 @@ function renderPending(): string {
   if (!group) return "";
   const pending = state.subjects.filter(
     (subject) => !state.ratings.some((rating) =>
-      rating.subject_instance_id === subject.id && rating.device_id === state.profile?.deviceId),
+      rating.subject_instance_id === subject.id && rating.user_id === state.profile?.userId),
   );
   return renderShell(`
     <section class="section-heading"><div><p class="eyebrow">DA VALUTARE</p><h2>${pending.length} soggett${pending.length === 1 ? "o" : "i"}</h2></div></section>
@@ -327,15 +354,17 @@ function renderRating(): string {
   if (!group) return "";
   const subject = selectedSubject();
   const existing = subject ? state.ratings.find((rating) =>
-    rating.subject_instance_id === subject.id && rating.device_id === state.profile?.deviceId) : undefined;
+    rating.subject_instance_id === subject.id && rating.user_id === state.profile?.userId) : undefined;
 
-  if (isAdmin(group) && !subject) {
+  if (!subject) {
     return renderShell(`
-      <section class="section-heading"><div><p class="eyebrow">AMMINISTRATORE</p><h2>Nuovo soggetto</h2></div></section>
+      <section class="section-heading"><div><p class="eyebrow">NUOVA PROPOSTA</p><h2>Nuovo soggetto</h2></div></section>
       <form id="subject-form" class="card form-stack">
         <label>Nome<input name="name" maxlength="120" required /></label>
         <label>Contesto<input name="subtitle" maxlength="80" /></label>
-        <label>Tipologia<select name="subjectType"><option value="FICTIONAL">Fantasia</option><option value="REAL">Reale</option></select></label>
+        <label>Tipologia<input value="${group.subject_type === "REAL" ? "Persone reali" : "Personaggi di fantasia"}" disabled /></label>
+        <label>Avatar <small>facoltativo</small><input name="avatar" type="file" accept="image/*" /></label>
+        <label>Fonte o profilo esterno <small>facoltativo</small><input name="sourceUrl" type="url" placeholder="https://..." /></label>
         <button class="primary" type="submit">Crea soggetto</button>
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
       </form>
@@ -345,7 +374,7 @@ function renderRating(): string {
   if (!subject) {
     const pending = state.subjects.find((item) =>
       !state.ratings.some((rating) =>
-        rating.subject_instance_id === item.id && rating.device_id === state.profile?.deviceId));
+        rating.subject_instance_id === item.id && rating.user_id === state.profile?.userId));
     if (pending) {
       state.selectedSubjectId = pending.id;
       return renderRating();
@@ -358,6 +387,7 @@ function renderRating(): string {
   const draftTotal = baseScore(scores, group.categories.length, group.score_max)
     + bonusPoints(awarded, group.bonuses);
   const notes = group.comments_enabled ? ratingsFor(subject.id).filter((rating) => rating.note) : [];
+  const canEdit = isAdmin(group) || subject.created_by_user_id === state.profile?.userId;
 
   return renderShell(`
     <section class="subject-header">
@@ -375,10 +405,19 @@ function renderRating(): string {
       ${group.bonuses.length ? `<fieldset><legend>Bonus</legend>${group.bonuses.map((bonus, index) => `
         <label class="check-row"><input type="checkbox" name="bonus-${index}" ${awarded.includes(index) ? "checked" : ""} /><span>${escapeHtml(bonus.name)} (+${formatScore(bonus.value)})</span></label>`).join("")}</fieldset>` : ""}
       ${group.comments_enabled ? `<label>Nota <small>max 280 caratteri</small><textarea name="note" maxlength="280">${escapeHtml(existing?.note ?? "")}</textarea></label>` : ""}
-      <label class="check-row"><input type="checkbox" name="anonymous" ${state.profile?.anonymous ? "checked" : ""} /><span>Invia voto in forma anonima</span></label>
+      <label class="check-row"><input type="checkbox" name="anonymous" ${group.allow_anonymous_ratings ? "" : "disabled"} /><span>Invia voto in forma anonima</span></label>
       <button class="primary" type="submit">${existing ? "Aggiorna voto" : "Invia voto"}</button>
       ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
     </form>
+    ${canEdit ? `
+      <form id="edit-subject-form" class="card form-stack">
+        <h3>Modifica proposta</h3>
+        <label>Nome<input name="name" maxlength="120" required value="${escapeHtml(subject.name)}" /></label>
+        <label>Contesto<input name="subtitle" maxlength="80" value="${escapeHtml(subject.subtitle ?? "")}" /></label>
+        <label>Avatar <small>facoltativo</small><input name="avatar" type="file" accept="image/*" /></label>
+        <label>Fonte o profilo esterno<input name="sourceUrl" type="url" value="${escapeHtml(subject.source_url ?? "")}" /></label>
+        <button class="ghost" type="submit">Salva modifiche</button>
+      </form>` : ""}
     ${group.comments_enabled ? `
       <section class="notes"><h2>Note del gruppo</h2>
         ${notes.length ? notes.map((rating) => `
@@ -400,12 +439,14 @@ function renderGroup(): string {
     <section class="card">
       <h3>Regole di voto</h3>
       <p>Scala: 0–${formatScore(group.score_max)} · Passo ${formatScore(group.score_step)}</p>
+      <p>Tipologia: ${group.subject_type === "REAL" ? "Persone reali" : "Personaggi di fantasia"}</p>
+      <p>Voti anonimi: ${group.allow_anonymous_ratings ? "ammessi" : "non ammessi"} · ${group.count_anonymous_in_results ? "contribuiscono al risultato" : "non contribuiscono al risultato"}</p>
       <p>Categorie: ${group.categories.map(escapeHtml).join(", ")}</p>
       <p>Bonus: ${group.bonuses.length ? group.bonuses.map((bonus) => `${escapeHtml(bonus.name)} +${formatScore(bonus.value)}`).join(", ") : "nessuno"}</p>
     </section>
     <section class="card">
       <h3>Membri</h3>
-      ${state.members.map((member) => `<p>${member.is_anonymous ? "Utente Anonimo" : escapeHtml(member.nickname ?? "Membro")} ${member.device_id === group.created_by_device_id ? "· ADMIN" : ""}</p>`).join("")}
+      ${state.members.map((member) => `<p>${escapeHtml(member.nickname ?? "Membro")} ${member.user_id === group.owner_user_id ? "· ADMIN" : ""}</p>`).join("")}
     </section>
   `);
 }
@@ -414,12 +455,11 @@ function renderGroup(): string {
 function renderProfile(): string {
   const profile = state.profile;
   if (!profile) return renderAuth();
-  const ownRatings = state.ratings.filter((rating) => rating.device_id === profile.deviceId);
+  const ownRatings = state.ratings.filter((rating) => rating.user_id === profile.userId);
   return renderShell(`
     <section class="section-heading"><div><p class="eyebrow">ACCOUNT</p><h2>${escapeHtml(profile.nickname)}</h2></div></section>
     <section class="card form-stack">
-      <p>${profile.anonymous ? "Partecipazione anonima attiva" : "Profilo visibile agli altri membri"}</p>
-      <p><small>ID account:</small><br /><code>${escapeHtml(profile.deviceId)}</code></p>
+      <p><small>ID account:</small><br /><code>${escapeHtml(profile.userId)}</code></p>
       <p><strong>${ownRatings.length}</strong> voti espressi</p>
     </section>
     <form id="nickname-form" class="card form-stack" novalidate>
@@ -442,7 +482,7 @@ function renderProfile(): string {
       <button class="ghost" type="submit">Aggiorna password</button>
     </form>
     <section class="card form-stack">
-      <button class="ghost" type="button" data-view="join">Unisciti a un altro gruppo</button>
+      <button class="ghost" type="button" data-view="setup">Crea o unisciti a un altro gruppo</button>
       <button class="ghost danger" type="button" data-action="logout">Esci dall'account</button>
       ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
     </section>
@@ -458,10 +498,10 @@ function render(): void {
     app.innerHTML = renderShell(`<div class="loading card"><span class="spinner"></span><p>Caricamento...</p></div>`);
   } else if (state.loadError) {
     app.innerHTML = renderShell(`<div class="empty card"><h2>Si è verificato un errore</h2><p>${escapeHtml(state.loadError)}</p><button class="primary" data-action="retry">Riprova</button></div>`);
-  } else if (state.view === "join" || state.groups.length === 0) {
-    app.innerHTML = renderJoin();
+  } else if (state.view === "setup" || state.groups.length === 0) {
+    app.innerHTML = renderGroupSetup();
   } else {
-    const views: Record<Exclude<View, "join">, () => string> = {
+    const views: Record<Exclude<View, "setup">, () => string> = {
       dashboard: renderDashboard,
       pending: renderPending,
       rating: renderRating,
@@ -564,7 +604,7 @@ async function loadAccountGroups(): Promise<void> {
   state.loadError = "";
   render();
   try {
-    state.groups = await loadMemberGroups(profile.deviceId);
+    state.groups = await loadMemberGroups(profile.userId);
     replaceGroupCodes(state.groups.map((group) => group.invite_code));
     if (!state.groups.some((group) => group.id === state.selectedGroupId)) {
       state.selectedGroupId = state.groups[0]?.id ?? null;
@@ -675,6 +715,14 @@ function bindEvents(): void {
     });
   });
 
+  document.querySelectorAll<HTMLButtonElement>("[data-group-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.groupSetupMode = button.dataset.groupMode === "join" ? "join" : "create";
+      state.error = "";
+      render();
+    });
+  });
+
   document.querySelector("#auth-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (state.loading) return;
@@ -699,7 +747,7 @@ function bindEvents(): void {
     try {
       await ensureSession();
       const account = register
-        ? await registerAccount(nickname, password, String(data.get("recoveryCode") ?? ""))
+        ? await registerAccount(nickname, password)
         : await loginAccount(nickname, password);
       if (!account) throw new Error("Nickname o password non corretti.");
       state.loading = false;
@@ -712,13 +760,61 @@ function bindEvents(): void {
     }
   });
 
+  document.querySelector("#create-group-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget as HTMLFormElement);
+    const categories = String(data.get("categories") ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const bonusText = String(data.get("bonus") ?? "").trim();
+    const bonusParts = bonusText.split(":");
+    const bonusValue = Number(bonusParts[1]);
+    const bonuses = bonusText && bonusParts[0]?.trim() && Number.isFinite(bonusValue)
+      ? [{ name: bonusParts[0].trim(), value: bonusValue }]
+      : [];
+    const allowAnonymous = data.get("allowAnonymous") === "on";
+    const countAnonymous = data.get("countAnonymous") === "on";
+    if (categories.length < 1 || categories.length > 5 || (!allowAnonymous && countAnonymous)) {
+      state.error = "Controlla categorie e impostazioni anonimato.";
+      render();
+      return;
+    }
+    state.loading = true;
+    state.error = "";
+    render();
+    try {
+      const group = await createGroup({
+        name: String(data.get("name") ?? "").trim(),
+        subjectType: String(data.get("subjectType")) as "REAL" | "FICTIONAL",
+        allowAnonymousRatings: allowAnonymous,
+        countAnonymousInResults: countAnonymous,
+        categories,
+        bonuses,
+        scoreMax: Number(data.get("scoreMax")),
+        scoreStep: Number(data.get("scoreStep")),
+        commentsEnabled: data.get("comments") === "on",
+      });
+      addGroupCode(group.invite_code);
+      state.groups = [...state.groups, group];
+      state.selectedGroupId = group.id;
+      state.view = "dashboard";
+      await refreshData();
+      subscribeToGroup(group.id);
+    } catch (error) {
+      state.error = errorMessage(error, "Creazione gruppo non riuscita.");
+    } finally {
+      state.loading = false;
+      render();
+    }
+  });
+
   document.querySelector("#join-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const profile = state.profile;
     if (!profile) return;
     const formData = new FormData(event.currentTarget as HTMLFormElement);
     const code = String(formData.get("code") ?? "").trim();
-    const anonymous = formData.get("anonymous") === "on";
     if (!code) return;
 
     state.loading = true;
@@ -726,10 +822,7 @@ function bindEvents(): void {
     state.notice = "";
     render();
     try {
-      const updatedProfile = { ...profile, anonymous };
-      const group = await joinGroup(code, updatedProfile);
-      saveProfile(updatedProfile);
-      state.profile = updatedProfile;
+      const group = await joinGroup(code);
       addGroupCode(group.invite_code);
       if (!state.groups.some((item) => item.id === group.id)) state.groups = [...state.groups, group];
       state.selectedGroupId = group.id;
@@ -873,13 +966,47 @@ function bindEvents(): void {
         profile,
         String(data.get("name") ?? ""),
         String(data.get("subtitle") ?? ""),
-        String(data.get("subjectType")) as "REAL" | "FICTIONAL",
+        group.subject_type,
+        await readImageFile(data.get("avatar") instanceof File ? data.get("avatar") as File : null),
+        String(data.get("sourceUrl") ?? "").trim() || null,
       );
       state.subjects.push(subject);
       state.selectedSubjectId = subject.id;
       state.view = "rating";
     } catch (error) {
       state.error = errorMessage(error, "Creazione soggetto non riuscita.");
+    } finally {
+      state.loading = false;
+      render();
+    }
+  });
+
+  document.querySelector("#edit-subject-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const subject = selectedSubject();
+    if (!subject) return;
+    const data = new FormData(event.currentTarget as HTMLFormElement);
+    const sourceUrl = String(data.get("sourceUrl") ?? "").trim();
+    if (sourceUrl && !/^https?:\/\/\S+$/.test(sourceUrl)) {
+      state.error = "Il collegamento deve iniziare con http:// oppure https://.";
+      render();
+      return;
+    }
+    state.loading = true;
+    state.error = "";
+    render();
+    try {
+      const updated = await updateSubject(
+        subject.id,
+        String(data.get("name") ?? ""),
+        String(data.get("subtitle") ?? ""),
+        await readImageFile(data.get("avatar") instanceof File ? data.get("avatar") as File : null),
+        sourceUrl || null,
+      );
+      state.subjects = state.subjects.map((item) => item.id === updated.id ? updated : item);
+      state.notice = "Soggetto aggiornato.";
+    } catch (error) {
+      state.error = errorMessage(error, "Aggiornamento soggetto non riuscito.");
     } finally {
       state.loading = false;
       render();
@@ -904,9 +1031,7 @@ function bindEvents(): void {
     state.error = "";
     render();
     try {
-      await saveRating(subject, { ...profile, anonymous }, scores, awardedBonuses, String(data.get("note") ?? ""));
-      state.profile = { ...profile, anonymous };
-      saveProfile(state.profile);
+      await saveRating(subject, profile, scores, awardedBonuses, String(data.get("note") ?? ""), anonymous);
       await refreshData();
       state.view = "dashboard";
       state.selectedSubjectId = null;

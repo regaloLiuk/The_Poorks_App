@@ -39,8 +39,8 @@ Per un soggetto con $N$ valutazioni (calcolo lato app, `ScoreEngine.subjectStats
 * **Ordinamento:** Totale medio decrescente, poi numero di voti, poi nome; i soggetti senza voti restano in fondo senza posizione.
 
 ## 4. Regole di Visibilità Autore (Anonimato)
-* Un voto anonimo salva `device_id` (per l'upsert) ma **mai** `author_nickname`.
-* Nelle statistiche personali (filtrate per `device_id` locale), l'utente vede sempre tutti i propri voti, inclusi quelli anonimi (badge *"Voto Anonimo"*).
+* Un voto anonimo salva `user_id` (per l'upsert) ma **mai** `author_nickname`.
+* Nelle statistiche personali (filtrate per `user_id` locale), l'utente vede sempre tutti i propri voti, inclusi quelli anonimi (badge *"Voto Anonimo"*).
 * Nel **Social Notes Wall** del gruppo:
   * Se `isAnonymous == true`: mostra `"Utente Anonimo"` con avatar generico.
   * Se `isAnonymous == false`: mostra `authorNickname` (fallback `"Membro del gruppo"` se vuoto).

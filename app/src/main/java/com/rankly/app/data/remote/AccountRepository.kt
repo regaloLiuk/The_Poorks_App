@@ -22,16 +22,11 @@ class AccountRepository {
     suspend fun currentAccount(): AccountProfile? =
         client.postgrest.rpc("current_account").decodeAccountOrNull()
 
-    /**
-     * Crea l'account e lo collega alla sessione corrente. Senza [recoveryCode] il database
-     * conserva l'identità della sessione (gruppi e voti già presenti sul dispositivo); con il
-     * codice di recupero della versione precedente importa quel profilo.
-     */
+    /** Crea l'account e lo collega alla sessione corrente. */
     suspend fun register(
         nickname: String,
         password: String,
-        avatarData: String?,
-        recoveryCode: String?
+        avatarData: String?
     ): AccountProfile =
         client.postgrest.rpc(
             function = "register_account",
@@ -39,7 +34,6 @@ class AccountRepository {
                 put("p_nickname", nickname)
                 put("p_password", password)
                 put("p_avatar_data", avatarData)
-                put("p_recovery_code", recoveryCode)
             }
         ).decodeAccountOrNull() ?: throw IllegalStateException("Registrazione non riuscita: riprova.")
 

@@ -6,7 +6,7 @@ Pagina principale di default all'apertura dell'app. Mostra la classifica del gru
 * **Top Bar:**
   * Logo dell'applicazione/gruppo in alto a sinistra.
   * Nome gruppo attivo (es. `"CINEFILI & SERIE TV"`) con selettore rapido se l'utente partecipa a più gruppi, e badge ruolo dell'utente (`[ADMIN]` o `[VALUTATORE]`).
-  * Il tasto `+` per proporre un nuovo soggetto è l'azione centrale della Bottom Bar, attiva in modalità proposta **solo per l'Amministratore del gruppo**.
+  * Il tasto `+` per proporre un nuovo soggetto è l'azione centrale della Bottom Bar e è disponibile per tutti i membri.
   * Se sono presenti più gruppi, un selettore mostra quelli salvati e consente il passaggio immediato tra le dashboard.
 * **Ricerca e Filtro:**
   * Campo di ricerca per nome soggetto e contesto (le categorie sono comuni a tutto il gruppo).

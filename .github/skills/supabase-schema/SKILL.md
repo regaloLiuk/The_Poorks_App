@@ -1,103 +1,49 @@
----
-name: supabase-schema
-description: Schema PostgreSQL per Supabase (v2), vincoli, tabella membri, account con nickname univoco e password e relative RPC.
----
-
 # Skill: Schema Database Relazionale (Supabase / PostgreSQL)
 
-Il riferimento unico ed eseguibile è `supabase/schema.sql`: script **idempotente** che crea lo schema v2 su un
-progetto nuovo oppure migra un database v1 (due categorie fisse) preservando i totali già espressi.
+Il riferimento unico ed eseguibile è `supabase/schema.sql`, schema v3 nuovo e coerente per Android e PWA.
+I dati delle versioni precedenti non vengono migrati.
 
-Le colonne `device_id` / `created_by_device_id` contengono l'**ID dell'account** (`user_accounts.user_id`),
-lo stesso per app Android e PWA. La sessione anonima Supabase è solo un trasporto: `public.current_device_id()`
-restituisce l'ID dell'account collegato alla sessione (NULL se non è stato effettuato l'accesso) ed è la base
-di tutte le policy RLS.
+## Identità
 
-## Tabelle
+L'identità stabile è `public.user_accounts.user_id` (`UUID`). La sessione anonima Supabase è solo un
+trasporto collegato tramite `account_auth_links`. Non esistono colonne `device_id` o
+`created_by_device_id`.
 
-```sql
--- 1. Gruppi: created_by_device_id identifica l'Amministratore; la configurazione di voto vive qui.
-public.groups (
-    id UUID PRIMARY KEY,
-    invite_code VARCHAR(12) UNIQUE NOT NULL,      -- es. "POORK-7KQ2MX"
-    name VARCHAR(80) NOT NULL,
-    created_by_device_id VARCHAR(64) NOT NULL,
-    categories JSONB NOT NULL,                    -- ["Recitazione", "Carisma"]  (1..5)
-    bonuses JSONB NOT NULL,                       -- [{"name": "Iconico", "value": 1}]  (0..3)
-    score_max NUMERIC(4,1) NOT NULL,              -- 1..100, il minimo è sempre 0
-    score_step NUMERIC(2,1) NOT NULL,             -- 0.5 oppure 1
-    logo_uri TEXT,                                -- miniatura JPEG in data URI
-    comments_enabled BOOLEAN NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL
-)
+## Tabelle principali
 
--- 2. Soggetti proposti dall'Amministratore (nessuna etichetta copiata: derivano dal gruppo).
-public.subject_instances (
-    id UUID PRIMARY KEY,
-    group_id UUID REFERENCES public.groups(id) ON DELETE CASCADE,
-    name VARCHAR(120) NOT NULL,
-    subtitle VARCHAR(80),                         -- contesto facoltativo, es. "Breaking Bad"
-    subject_type VARCHAR(20) NOT NULL CHECK (subject_type IN ('REAL', 'FICTIONAL')),
-    created_by_device_id VARCHAR(64) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL
-)
+- `groups`: `owner_user_id`, `subject_type`, `allow_anonymous_ratings`,
+  `count_anonymous_in_results`, categorie, bonus, scala e impostazioni.
+- `group_members`: chiave primaria `(group_id, user_id)`.
+- `group_member_profiles`: vista di sola lettura con nickname e avatar dell'account.
+- `subject_instances`: `created_by_user_id`, `avatar_data`, `source_url`; la tipologia deve
+  coincidere con quella del gruppo.
+- `ratings`: `user_id`, `author_nickname` (NULL per voto anonimo), punteggi e note; vincolo unico
+  `(subject_instance_id, user_id)`.
+- `user_accounts`, `account_auth_links`, `account_login_attempts`: account e sessioni interne.
 
--- 3. Voti e note: un voto per dispositivo e soggetto, aggiornato via upsert.
-public.ratings (
-    id UUID PRIMARY KEY,
-    subject_instance_id UUID NOT NULL REFERENCES public.subject_instances(id) ON DELETE CASCADE,
-    device_id VARCHAR(64) NOT NULL,
-    author_nickname VARCHAR(50),                  -- sempre NULL se is_anonymous
-    is_anonymous BOOLEAN NOT NULL,
-    scores JSONB NOT NULL,                        -- [8, 9.5] allineato alle categorie
-    awarded_bonuses JSONB NOT NULL,               -- [0] indici dei bonus assegnati
-    note VARCHAR(280),
-    updated_at TIMESTAMPTZ NOT NULL,
-    CONSTRAINT unique_vote_per_device UNIQUE (subject_instance_id, device_id)
-)
+## Regole di permesso
 
--- 4. Membri: partecipanti visibili anche prima del primo voto, con avatar condiviso.
---    Sono anche l'elenco ufficiale dei gruppi di ogni account (app e PWA): la riga dell'Amministratore
---    viene creata da un trigger insieme al gruppo e lasciare un gruppo significa eliminarla.
-public.group_members (
-    group_id UUID REFERENCES public.groups(id) ON DELETE CASCADE,
-    device_id VARCHAR(64),
-    nickname VARCHAR(50),                         -- NULL se anonimo, altrimenti imposto dal nickname dell'account
-    avatar_data TEXT,                             -- miniatura JPEG in data URI, NULL se anonimo
-    is_anonymous BOOLEAN NOT NULL,
-    joined_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (group_id, device_id)
-)
+- Il proprietario del gruppo è `owner_user_id` e può modificare le impostazioni del gruppo.
+- Tutti i membri possono proporre soggetti.
+- Il proponente o il proprietario può modificare/eliminare un soggetto.
+- Ogni account può creare o aggiornare solo i propri voti.
+- Il voto anonimo è consentito solo se `allow_anonymous_ratings` è vero.
+- `subject_type`, `allow_anonymous_ratings` e `count_anonymous_in_results` sono immutabili.
+- I nickname e gli avatar mostrati vengono dalla tabella account; il client non li imposta nelle
+  partecipazioni.
 
--- 5. Account (tabelle interne, nessun accesso via PostgREST: solo tramite RPC SECURITY DEFINER).
-public.user_accounts (
-    user_id VARCHAR(64) PRIMARY KEY,              -- valore delle colonne device_id
-    nickname VARCHAR(30) NOT NULL,                -- ^[A-Za-z0-9._-]{3,30}$, univoco su lower(nickname)
-    password_hash TEXT NOT NULL,                  -- bcrypt (pgcrypto), mai restituito
-    avatar_data TEXT,
-    created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
-)
-public.device_auth_links (auth_user_id UUID PRIMARY KEY, device_id VARCHAR(64), is_active BOOLEAN, created_at)
-public.account_login_attempts (auth_user_id UUID, user_id VARCHAR(64), failed_count INTEGER, last_failed_at, PRIMARY KEY (auth_user_id, user_id))
-public.device_recovery_codes (...)                -- codici della versione senza account, usati solo per importare un profilo
-```
+## RPC
 
-La policy di lettura di `groups` usa `created_by_device_id = current_device_id()` (colonna della riga) e non
-`is_group_admin(id)`: con `INSERT … RETURNING` la policy SELECT viene verificata sulla nuova riga prima
-dell'inserimento, quando una sottoquery sulla tabella non la troverebbe ancora.
+- Account: `register_account`, `login_account`, `current_account`, `logout_account`,
+  `update_account_nickname`, `update_account_avatar`, `change_account_password`.
+- Gruppi: `create_group`, `join_group_by_invite_code`.
 
-## RPC dell'account
-* `register_account(p_nickname, p_password, p_avatar_data, p_recovery_code)` → profilo JSON: conserva l'identità della sessione (dati della versione senza account) oppure importa quella del codice di recupero.
-* `login_account(p_nickname, p_password)` → profilo JSON oppure `NULL` se le credenziali sono errate (il contatore dei tentativi deve essere salvato, quindi niente eccezione). Limite tentativi (`assert_password_attempt_allowed`): tentativi serializzati per account, prima prova di ogni sessione sempre consentita, poi 5 errori della sessione → un tentativo al minuto e attesa se almeno 10 sessioni hanno sbagliato nell'ultimo quarto d'ora.
-* `current_account()`, `logout_account()`, `update_account_nickname(p_nickname)`, `update_account_avatar(p_avatar_data)`, `change_account_password(p_current_password, p_new_password)` (`false` se la password attuale è errata; scollega le altre sessioni).
-* I trigger su `group_members` e `ratings` impongono nickname e avatar dell'account nelle righe non anonime: il client non può mostrare un nome diverso dal proprio.
+## Repository
 
-## Regole per i Repository Kotlin
-* Filtrare sempre lato database (`eq`, `isIn` su gruppo, soggetti o account): non scaricare mai l'intera tabella.
-* I gruppi dell'account si leggono dalle partecipazioni (`group_members` filtrato per `device_id`), mai solo dai codici salvati in locale.
-* Upsert dei voti con `onConflict = "subject_instance_id,device_id"`, dei membri con `onConflict = "group_id,device_id"`.
-* I DTO di insert/upsert non devono avere valori di default: la serializzazione di supabase-kt li ometterebbe e PostgREST non aggiornerebbe quelle colonne.
-* Classifiche e medie si calcolano nell'app con `ScoreEngine` (la vista `group_leaderboard_view` della v1 è stata rimossa).
-* Realtime è abilitato dallo script su `groups`, `subject_instances`, `ratings` e `group_members`.
+- Filtrare sempre lato database.
+- Leggere i gruppi tramite `group_members.user_id`.
+- Leggere i profili dei membri dalla vista `group_member_profiles`.
+- Usare `onConflict = "subject_instance_id,user_id"`.
+- Non usare nomi o avatar client-side per aggiornare i membri.
+- Calcolare classifiche e medie nell'app, escludendo i voti anonimi quando
+  `count_anonymous_in_results` è falso.

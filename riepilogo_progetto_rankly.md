@@ -21,6 +21,7 @@
 | **Autenticazione** | Standard | Zero-Login (UUID + Jetpack DataStore) | **Account leggero: nickname univoco + password** (hash bcrypt su Supabase, sessione anonima solo come trasporto) | Lo zero-login perdeva identità, voti e ruolo di Amministratore a ogni reinstallazione (es. aggiornamento dell'APK) e separava app Android e PWA: con l'account l'utente rientra ovunque, senza email. |
 | **Motore di Voto** | Media $(Cat_1 + Cat_2)/2 + Bonus$ | Somma $0\text{--}11$ a due categorie fisse | **Media di 1–5 categorie su scala configurabile + bonus configurabili fuori media** | Ogni gruppo sceglie categorie, scala e bonus; i bonus restano "lode" e non diluiscono il voto. |
 | **Identità visiva** | — | Dark Bento lime/viola | **Dark-First Bento con la palette del logo** (navy, rosa, oro/arancio) | Coerenza con il nome *The Poorks App* e con l'icona del maialino. |
+| **Gruppi e permessi** | Device UUID | Account + membership | **`owner_user_id` / `user_id` con RLS** | Tracciabilità stabile su Android e PWA, senza dipendenza dal dispositivo. |
 
 ---
 
@@ -41,19 +42,19 @@ Nelle classifiche di gruppo il punteggio di un soggetto è la **media aritmetica
 
 ### C. Coerenza delle Categorie nei Gruppi (Immutabilità)
 * **Categorie e bonus vivono nel gruppo:** tutti i soggetti del gruppo usano le stesse etichette, quindi le medie sono sempre omogenee.
-* **Creazione nuovo soggetto (`RatingFormMode.Create`, solo Amministratore):** nome, contesto facoltativo e tipologia (`REAL` / `FICTIONAL`) + primo voto.
+* **Creazione nuovo soggetto (`RatingFormMode.Create`, tutti i membri):** nome, contesto facoltativo, tipologia vincolata a quella del gruppo, avatar e fonte esterna facoltativi + primo voto.
 * **Contributo su soggetto esistente (`RatingFormMode.Contribute`):** nome, tipologia, categorie e bonus sono in **sola lettura**.
 * **Blocco della struttura:** dopo il primo voto del gruppo non si possono più cambiare numero di categorie, scala, passo, numero o valore dei bonus; i nomi restano rinominabili dall'Amministratore.
 
 ### D. Social Notes Wall, Membri & Anonimato
 * **Pagina di Riepilogo:** Totale medio del gruppo, medie per categoria, frequenza dei bonus, il proprio voto e la lista cronologica delle note (max 280 caratteri, disattivabili dall'Amministratore).
-* **Voto anonimo:** il nome è oscurato (*"Utente Anonimo"*, avatar generico) e su database resta solo il `device_id` (ID dell'account, mai il nickname) per consentire l'upsert e le statistiche personali.
-* **Membri (`group_members`):** chi crea o entra in un gruppo viene registrato con il nickname univoco e l'avatar dell'account (imposti dal database); chi entra "come votante anonimo" non condivide né nickname né avatar e vota in anonimo di default. Le partecipazioni sono anche l'elenco dei gruppi dell'account su ogni dispositivo.
+* **Voto anonimo:** il nome è oscurato (*"Utente Anonimo"*, avatar generico); il voto resta collegato a `user_id` per consentire l'upsert e le statistiche personali, ma non salva `author_nickname`. Il gruppo decide in creazione se accettare anonimi e se contribuiranno al risultato.
+* **Membri (`group_members`):** chi crea o entra in un gruppo viene registrato tramite `user_id`; nickname e avatar sono letti dalla vista `group_member_profiles`. Non esiste più una partecipazione anonima al gruppo: l'anonimato è per singola votazione.
 
 ### E. Account
 * **Registrazione e accesso** con nickname univoco (3–30 caratteri tra lettere, numeri, `.`, `_`, `-`, senza distinzione tra maiuscole e minuscole) e password (8–64 caratteri), su app Android e PWA. Il nickname si cambia dal Profilo restando univoco e viene aggiornato in gruppi e note.
 * **Sicurezza:** password solo come hash bcrypt nella tabella interna `user_accounts`; RPC `SECURITY DEFINER`; limite dei tentativi per sessione e per account (la prima prova di una sessione è sempre consentita, così il proprietario non può essere bloccato da altri); il cambio password scollega gli altri dispositivi.
-* **Migrazione:** la registrazione conserva gruppi e voti della sessione della versione senza account oppure li importa con il vecchio codice di recupero.
+* **Migrazione:** la registrazione conserva gruppi e voti della sessione della versione senza account.
 
 ---
 
@@ -61,11 +62,11 @@ Nelle classifiche di gruppo il punteggio di un soggetto è la **media aritmetica
 
 Lo script `supabase/schema.sql` è idempotente e migra automaticamente un database v1. Tabelle:
 
-1. **`groups`**: `id`, `invite_code` (UNIQUE, es. `POORK-7KQ2MX`), `name`, `created_by_device_id`, `categories` (JSONB), `bonuses` (JSONB `{name, value}`), `score_max`, `score_step`, `logo_uri` (miniatura data URI), `comments_enabled`, `created_at`.
-2. **`subject_instances`**: `id`, `group_id`, `name`, `subtitle`, `subject_type` (`REAL` | `FICTIONAL`), `created_by_device_id`, `created_at`.
-3. **`ratings`**: `id`, `subject_instance_id`, `device_id`, `author_nickname` (NULL se anonimo), `is_anonymous`, `scores` (JSONB allineato alle categorie), `awarded_bonuses` (JSONB con gli indici), `note`, `updated_at`; vincolo `UNIQUE (subject_instance_id, device_id)` per l'upsert.
-4. **`group_members`**: `group_id`, `device_id`, `nickname`, `avatar_data`, `is_anonymous`, `joined_at`, `updated_at`; chiave primaria `(group_id, device_id)`.
-5. **Account (interne, solo via RPC)**: `user_accounts` (`user_id`, `nickname` univoco, `password_hash`, `avatar_data`), `device_auth_links` (sessione anonima → account), `account_login_attempts` e `device_recovery_codes` (solo per importare profili della versione senza account).
+1. **`groups`**: `id`, `invite_code`, `name`, `owner_user_id`, `subject_type`, `allow_anonymous_ratings`, `count_anonymous_in_results`, `categories`, `bonuses`, `score_max`, `score_step`, `logo_uri`, `comments_enabled`, `created_at`.
+2. **`subject_instances`**: `id`, `group_id`, `name`, `subtitle`, `subject_type`, `avatar_data`, `source_url`, `created_by_user_id`, `created_at`.
+3. **`ratings`**: `id`, `subject_instance_id`, `user_id`, `author_nickname` (NULL se anonimo), `is_anonymous`, `scores`, `awarded_bonuses`, `note`, `updated_at`; vincolo `UNIQUE (subject_instance_id, user_id)`.
+4. **`group_members`**: `group_id`, `user_id`, `joined_at`; chiave primaria `(group_id, user_id)`. La vista `group_member_profiles` aggiunge nickname e avatar dell'account.
+5. **Account (interne, solo via RPC)**: `user_accounts` (`user_id`, `nickname` univoco, `password_hash`, `avatar_data`), `account_auth_links` (sessione anonima → account) e `account_login_attempts`.
 
 La vista `group_leaderboard_view` della v1 è stata rimossa: classifiche e medie sono calcolate nell'app.
 
@@ -77,7 +78,7 @@ La vista `group_leaderboard_view` della v1 è stata rimossa: classifiche e medie
 * **Dominio:** `ScoreEngine` (formula, arrotondamento al passo, statistiche, classifica), `GroupRules` (validazione e blocco struttura), `MemberResolver` (membri e anonimato), formattatori in italiano.
 * **Dati:** repository con query sempre filtrate (`eq` / `isIn`), upsert su voti e membri, `ImageCodec` per miniature di avatar e logo leggibili da tutti i membri e persistenti dopo il riavvio.
 * **ViewModel:** unico `StateFlow<RanklyUiState>`, ricariche serializzate e accorpate, esiti delle operazioni consumabili (snackbar + navigazione), Realtime con chiusura corretta del canale.
-* **UI (Dark-First Bento, palette del logo):** accesso/registrazione con account (anche importazione del profilo della versione precedente); onboarding/creazione gruppo con editor di categorie, scala e bonus; Dashboard con podio, statistiche, ricerca e filtri; Da votare; Pagina Voto con totale live e Social Notes Wall; riepilogo soggetto con medie ed eliminazione (Admin); Gruppo con codice copiabile/condivisibile, regole, membri e partecipazione anonima; Profilo con nickname univoco, cambio password, uscita, statistiche e "I miei voti". Edge-to-edge, gestione tastiera e preview con dati mock.
+* **UI (Dark-First Bento, palette del logo):** accesso/registrazione con account; onboarding dedicato con scelta crea/unisciti e editor delle regole; Dashboard con podio, statistiche, ricerca e filtri; Da votare; Pagina Voto con totale live e Social Notes Wall; riepilogo soggetto con medie, modifica del proponente/Admin ed eliminazione; Gruppo con codice copiabile/condivisibile, regole, membri e impostazioni anonime; Profilo con nickname univoco, cambio password, uscita, statistiche e "I miei voti". Edge-to-edge, gestione tastiera e preview con dati mock.
 
 Per eseguire le operazioni remote servono `SUPABASE_URL` e `SUPABASE_ANON_KEY` in `local.properties` (vedi `local.properties.example`). Il repository non contiene credenziali.
 

@@ -49,7 +49,7 @@ data class ScoringConfig(
 
 /**
  * Gruppo condiviso tra amici accessibile tramite [inviteCode].
- * L'Amministratore è il dispositivo [createdByDeviceId]; categorie, scala e bonus
+ * L'Amministratore è l'account [ownerUserId]; categorie, scala e bonus
  * sono definiti a livello di gruppo e valgono per tutti i soggetti del gruppo.
  */
 @Serializable
@@ -57,7 +57,10 @@ data class FriendGroup(
     val id: String? = null,
     @SerialName("invite_code") val inviteCode: String,
     val name: String,
-    @SerialName("created_by_device_id") val createdByDeviceId: String,
+    @SerialName("owner_user_id") val ownerUserId: String,
+    @SerialName("subject_type") val subjectType: SubjectType,
+    @SerialName("allow_anonymous_ratings") val allowAnonymousRatings: Boolean = true,
+    @SerialName("count_anonymous_in_results") val countAnonymousInResults: Boolean = true,
     val categories: List<String> = DEFAULT_CATEGORIES,
     val bonuses: List<BonusDefinition> = DEFAULT_BONUSES,
     @SerialName("score_max") val scoreMax: Double = DEFAULT_SCORE_MAX,
@@ -69,8 +72,8 @@ data class FriendGroup(
     val scoring: ScoringConfig
         get() = ScoringConfig(categories, bonuses, scoreMax, scoreStep)
 
-    /** Il ruolo è relativo al gruppo: è Amministratore solo il dispositivo che lo ha creato. */
-    fun isAdmin(deviceId: String): Boolean = deviceId.isNotBlank() && createdByDeviceId == deviceId
+    /** Il ruolo è relativo al gruppo: è Amministratore solo l'account proprietario. */
+    fun isAdmin(userId: String): Boolean = userId.isNotBlank() && ownerUserId == userId
 
     companion object {
         val DEFAULT_CATEGORIES = listOf("Categoria 1", "Categoria 2")
@@ -81,7 +84,7 @@ data class FriendGroup(
 }
 
 /**
- * Soggetto proposto dall'Amministratore all'interno di un gruppo.
+ * Soggetto proposto da qualsiasi membro del gruppo.
  * Le etichette di voto non sono copiate sul soggetto: derivano sempre dal gruppo.
  */
 @Serializable
@@ -91,23 +94,25 @@ data class SubjectInstance(
     val name: String,
     val subtitle: String? = null,
     @SerialName("subject_type") val subjectType: SubjectType,
-    @SerialName("created_by_device_id") val createdByDeviceId: String = "",
+    @SerialName("avatar_data") val avatarData: String? = null,
+    @SerialName("source_url") val sourceUrl: String? = null,
+    @SerialName("created_by_user_id") val createdByUserId: String = "",
     @SerialName("created_at") val createdAt: String? = null
 )
 
 /**
- * Singola valutazione espressa da un dispositivo su un [SubjectInstance].
+ * Singola valutazione espressa da un account su un [SubjectInstance].
  *
  * [scores] è allineato per indice alle categorie del gruppo; [awardedBonuses] contiene
  * gli indici dei bonus assegnati. Il totale si calcola con `ScoreEngine.totalScore`.
- * Se [isAnonymous] è true, [authorNickname] è sempre null: resta solo [deviceId]
+ * Se [isAnonymous] è true, [authorNickname] è sempre null: resta solo [userId]
  * per consentire all'autore di aggiornare il proprio voto.
  */
 @Serializable
 data class Rating(
     val id: String? = null,
     @SerialName("subject_instance_id") val subjectInstanceId: String,
-    @SerialName("device_id") val deviceId: String,
+    @SerialName("user_id") val userId: String,
     @SerialName("author_nickname") val authorNickname: String? = null,
     @SerialName("is_anonymous") val isAnonymous: Boolean = false,
     val scores: List<Double> = emptyList(),
@@ -117,23 +122,20 @@ data class Rating(
 )
 
 /**
- * Riga della tabella `group_members`: rende visibili i partecipanti (anche prima del
- * loro primo voto) e il loro avatar. I membri anonimi non condividono nickname né avatar.
+ * Riga della tabella `group_members`: collega un account a un gruppo.
  */
 @Serializable
 data class GroupMembership(
     @SerialName("group_id") val groupId: String,
-    @SerialName("device_id") val deviceId: String,
+    @SerialName("user_id") val userId: String,
     val nickname: String? = null,
     @SerialName("avatar_data") val avatarData: String? = null,
-    @SerialName("is_anonymous") val isAnonymous: Boolean = false,
-    @SerialName("joined_at") val joinedAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("joined_at") val joinedAt: String? = null
 )
 
 /**
  * Modalità della Pagina Voto:
- * - [Create]: l'Amministratore propone un nuovo soggetto e assegna il primo voto.
+ * - [Create]: ogni membro propone un nuovo soggetto e assegna il primo voto.
  * - [Contribute]: voto su un soggetto esistente; nome, tipologia ed etichette sono in sola lettura.
  */
 sealed interface RatingFormMode {
@@ -158,6 +160,9 @@ data class RatingInput(
 data class GroupDraft(
     val name: String,
     val logo: String?,
+    val subjectType: SubjectType,
+    val allowAnonymousRatings: Boolean,
+    val countAnonymousInResults: Boolean,
     val categories: List<String>,
     val scoreMax: Double,
     val scoreStep: Double,
@@ -201,24 +206,10 @@ data class RankedSubject(
  * Per i membri anonimi [displayName] è "Utente Anonimo" e [avatar] è sempre null.
  */
 data class GroupMember(
-    val deviceId: String,
+    val userId: String,
     val displayName: String,
     val avatar: String? = null,
-    val isAdmin: Boolean = false,
-    val isAnonymous: Boolean = false
-)
-
-@Serializable
-data class GroupInsert(
-    @SerialName("invite_code") val inviteCode: String,
-    val name: String,
-    @SerialName("created_by_device_id") val createdByDeviceId: String,
-    val categories: List<String>,
-    val bonuses: List<BonusDefinition>,
-    @SerialName("score_max") val scoreMax: Double,
-    @SerialName("score_step") val scoreStep: Double,
-    @SerialName("logo_uri") val logoUri: String?,
-    @SerialName("comments_enabled") val commentsEnabled: Boolean
+    val isAdmin: Boolean = false
 )
 
 /**
@@ -242,18 +233,28 @@ data class SubjectInsert(
     val name: String,
     val subtitle: String?,
     @SerialName("subject_type") val subjectType: SubjectType,
-    @SerialName("created_by_device_id") val createdByDeviceId: String
+    @SerialName("avatar_data") val avatarData: String?,
+    @SerialName("source_url") val sourceUrl: String?,
+    @SerialName("created_by_user_id") val createdByUserId: String
+)
+
+@Serializable
+data class SubjectUpdate(
+    val name: String,
+    val subtitle: String?,
+    @SerialName("avatar_data") val avatarData: String?,
+    @SerialName("source_url") val sourceUrl: String?
 )
 
 /**
- * Payload dell'upsert sul vincolo `(subject_instance_id, device_id)`.
+ * Payload dell'upsert sul vincolo `(subject_instance_id, user_id)`.
  * Tutti i campi sono sempre serializzati: PostgREST aggiorna solo le colonne presenti,
  * quindi un campo omesso (es. una nota cancellata) non verrebbe azzerato.
  */
 @Serializable
 data class RatingUpsert(
     @SerialName("subject_instance_id") val subjectInstanceId: String,
-    @SerialName("device_id") val deviceId: String,
+    @SerialName("user_id") val userId: String,
     @SerialName("author_nickname") val authorNickname: String?,
     @SerialName("is_anonymous") val isAnonymous: Boolean,
     val scores: List<Double>,
@@ -263,14 +264,5 @@ data class RatingUpsert(
 )
 
 /**
- * Payload dell'upsert sul vincolo `(group_id, device_id)` della tabella `group_members`.
+ * Le appartenenze sono create dalle RPC del database e non vengono aggiornate dal client.
  */
-@Serializable
-data class MembershipUpsert(
-    @SerialName("group_id") val groupId: String,
-    @SerialName("device_id") val deviceId: String,
-    val nickname: String?,
-    @SerialName("avatar_data") val avatarData: String?,
-    @SerialName("is_anonymous") val isAnonymous: Boolean,
-    @SerialName("updated_at") val updatedAt: String
-)

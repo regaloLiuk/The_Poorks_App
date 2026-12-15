@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.rankly.app.domain.GroupRules
+import com.rankly.app.data.local.ImageCodec
 import com.rankly.app.domain.ScoreEngine
 import com.rankly.app.domain.ScoreFormat
 import com.rankly.app.domain.model.FriendGroup
@@ -50,6 +52,9 @@ import com.rankly.app.ui.components.GradientButton
 import com.rankly.app.ui.components.MeterBar
 import com.rankly.app.ui.components.PoorksScaffold
 import com.rankly.app.ui.components.PoorksTextField
+import com.rankly.app.ui.components.PoorksAvatar
+import com.rankly.app.ui.components.GhostButton
+import com.rankly.app.ui.components.rememberImagePicker
 import com.rankly.app.ui.components.ScoreSlider
 import com.rankly.app.ui.components.SectionTitle
 import com.rankly.app.ui.components.StatChip
@@ -74,7 +79,7 @@ private val FlagListSaver = listSaver<SnapshotStateList<Boolean>, Boolean>(
 /**
  * Pagina Voto.
  *
- * - [RatingFormMode.Create] (solo Amministratore): nome, contesto e tipologia del nuovo soggetto + primo voto.
+ * - [RatingFormMode.Create] (tutti i membri): nome, contesto, tipologia, avatar e fonte + primo voto.
  * - [RatingFormMode.Contribute] (Amministratore e Valutatori): nome, tipologia, categorie e bonus sono in
  *   sola lettura; l'utente modifica solo i propri punteggi, la nota e l'anonimato (upsert del voto).
  *
@@ -91,7 +96,7 @@ fun RatingFormScreen(
     deviceId: String,
     isSubmitting: Boolean,
     onBack: () -> Unit,
-    onSubmit: (name: String, subtitle: String, type: SubjectType, input: RatingInput) -> Unit
+    onSubmit: (name: String, subtitle: String, type: SubjectType, avatar: String?, sourceUrl: String?, input: RatingInput) -> Unit
 ) {
     val config = group.scoring
     val existingSubject = (mode as? RatingFormMode.Contribute)?.existingSubject
@@ -110,10 +115,17 @@ fun RatingFormScreen(
     }
     var name by rememberSaveable { mutableStateOf(existingSubject?.name.orEmpty()) }
     var subtitle by rememberSaveable { mutableStateOf(existingSubject?.subtitle.orEmpty()) }
-    var type by rememberSaveable { mutableStateOf(existingSubject?.subjectType ?: SubjectType.FICTIONAL) }
+    var type by rememberSaveable { mutableStateOf(existingSubject?.subjectType ?: group.subjectType) }
+    var avatar by rememberSaveable { mutableStateOf(existingSubject?.avatarData) }
+    var sourceUrl by rememberSaveable { mutableStateOf(existingSubject?.sourceUrl.orEmpty()) }
     var anonymous by rememberSaveable { mutableStateOf(existingRating?.isAnonymous ?: defaultAnonymous) }
     var note by rememberSaveable { mutableStateOf(existingRating?.note.orEmpty()) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    val pickAvatar = rememberImagePicker(
+        sizePx = ImageCodec.AVATAR_SIZE_PX,
+        onImage = { avatar = it },
+        onError = { validationError = it }
+    )
 
     // Valori allineati alle categorie correnti del gruppo (robusti a liste salvate di lunghezza diversa).
     val scoreValues = List(config.categories.size) { index -> scores.getOrElse(index) { defaultScore } }
@@ -158,11 +170,13 @@ fun RatingFormScreen(
                         )
                         val error = if (isCreate && name.isBlank()) {
                             "Inserisci il nome del soggetto."
+                        } else if (sourceUrl.isNotBlank() && !sourceUrl.trim().matches(Regex("^https?://[^\\s]+$"))) {
+                            "Il collegamento deve iniziare con http:// oppure https://."
                         } else {
                             ScoreEngine.validateRating(input.scores, input.awardedBonuses, config)
                         }
                         validationError = error
-                        if (error == null) onSubmit(name, subtitle, type, input)
+                        if (error == null) onSubmit(name, subtitle, type, avatar, sourceUrl, input)
                     }
                 )
             }
@@ -189,7 +203,11 @@ fun RatingFormScreen(
                         subtitle = subtitle,
                         onSubtitleChange = { subtitle = it.take(GroupRules.MAX_SUBTITLE_LENGTH) },
                         type = type,
-                        onTypeChange = { type = it }
+                        onTypeChange = { type = it },
+                        avatar = avatar,
+                        onPickAvatar = pickAvatar,
+                        sourceUrl = sourceUrl,
+                        onSourceUrlChange = { sourceUrl = it.take(300) }
                     )
                 } else if (existingSubject != null) {
                     LockedSubjectCard(subject = existingSubject)
@@ -243,6 +261,7 @@ fun RatingFormScreen(
                     subtitle = "Nel wall comparirai come \"Utente Anonimo\". Il voto resta nella tua classifica personale.",
                     leading = "🕵️",
                     checked = anonymous,
+                    enabled = group.allowAnonymousRatings,
                     onCheckedChange = { anonymous = it }
                 )
             }
@@ -260,12 +279,12 @@ fun RatingFormScreen(
                         EmptyState(emoji = "💬", title = "Ancora nessuna nota", message = "Lascia il primo commento con il tuo voto!")
                     }
                 } else {
-                    items(notes, key = { it.id ?: "${it.deviceId}-${it.updatedAt}" }) { rating ->
+                    items(notes, key = { it.id ?: "${it.userId}-${it.updatedAt}" }) { rating ->
                         NoteCard(
                             rating = rating,
                             config = config,
-                            isOwn = rating.deviceId == deviceId,
-                            author = members.firstOrNull { it.deviceId == rating.deviceId }
+                            isOwn = rating.userId == deviceId,
+                            author = members.firstOrNull { it.userId == rating.userId }
                         )
                     }
                 }
@@ -329,21 +348,35 @@ private fun NewSubjectCard(
     subtitle: String,
     onSubtitleChange: (String) -> Unit,
     type: SubjectType,
-    onTypeChange: (SubjectType) -> Unit
+    onTypeChange: (SubjectType) -> Unit,
+    avatar: String?,
+    onPickAvatar: () -> Unit,
+    sourceUrl: String,
+    onSourceUrlChange: (String) -> Unit
 ) {
     BentoCard(modifier = Modifier.fillMaxWidth()) {
         SectionTitle(text = "Nuovo soggetto")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            PoorksAvatar(image = avatar, name = "Soggetto", size = 72.dp)
+            GhostButton(
+                text = if (avatar == null) "Aggiungi avatar" else "Cambia avatar",
+                onClick = onPickAvatar,
+                icon = Icons.Filled.Edit
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             ChoicePill(
                 text = "🎬 Fantasia",
                 selected = type == SubjectType.FICTIONAL,
                 onClick = { onTypeChange(SubjectType.FICTIONAL) },
+                enabled = false,
                 modifier = Modifier.weight(1f)
             )
             ChoicePill(
                 text = "👤 Persona reale",
                 selected = type == SubjectType.REAL,
                 onClick = { onTypeChange(SubjectType.REAL) },
+                enabled = false,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -352,6 +385,12 @@ private fun NewSubjectCard(
             onValueChange = onNameChange,
             label = "Nome soggetto",
             placeholder = if (type == SubjectType.FICTIONAL) "Es. Walter White" else "Es. Keanu Reeves"
+        )
+        PoorksTextField(
+            value = sourceUrl,
+            onValueChange = onSourceUrlChange,
+            label = "Fonte o profilo esterno (facoltativo)",
+            placeholder = "https://..."
         )
         PoorksTextField(
             value = subtitle,
@@ -392,6 +431,17 @@ private fun LockedSubjectCard(subject: SubjectInstance) {
                 leadingIcon = Icons.Filled.Lock
             )
         }
+        if (!subject.avatarData.isNullOrBlank()) {
+            PoorksAvatar(image = subject.avatarData, name = subject.name, size = 72.dp)
+        }
+        if (!subject.sourceUrl.isNullOrBlank()) {
+            PoorksTextField(
+                value = subject.sourceUrl,
+                onValueChange = {},
+                label = "Fonte o profilo esterno",
+                enabled = false
+            )
+        }
         Text(
             text = "Nome, tipologia, categorie e bonus sono fissati dall'Amministratore.",
             color = PoorksColors.TextMuted,
@@ -417,7 +467,7 @@ private fun ContributeRatingPreview() {
             deviceId = PreviewData.ME,
             isSubmitting = false,
             onBack = {},
-            onSubmit = { _, _, _, _ -> }
+            onSubmit = { _, _, _, _, _, _ -> }
         )
     }
 }
@@ -436,7 +486,7 @@ private fun CreateRatingPreview() {
             deviceId = PreviewData.ADMIN,
             isSubmitting = false,
             onBack = {},
-            onSubmit = { _, _, _, _ -> }
+            onSubmit = { _, _, _, _, _, _ -> }
         )
     }
 }
