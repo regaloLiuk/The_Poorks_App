@@ -23,6 +23,11 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/poorks-release.jks
 
     steps:
       - name: Checkout repository
@@ -38,14 +43,23 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Run unit tests and build debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Prepare release keystore
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          elif [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "::error::Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub Actions secrets."
+            exit 1
+          fi
+
+      - name: Run unit tests and build release APK
+        run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rankly-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: poorks-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
   release:
@@ -67,8 +81,8 @@ jobs:
       - name: Download built APK
         uses: actions/download-artifact@v5
         with:
-          name: rankly-debug-apk
-          path: app/build/outputs/apk/debug
+          name: poorks-release-apk
+          path: app/build/outputs/apk/release
 
       - name: Validate Supabase configuration
         run: |
@@ -79,7 +93,11 @@ jobs:
 
       - name: Publish or update latest release
         run: |
-          apk="app/build/outputs/apk/debug/app-debug.apk"
+          apk="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error::Signed app-release.apk not found."
+            exit 1
+          fi
           tag="latest"
 
           if gh release view "$tag" >/dev/null 2>&1; then

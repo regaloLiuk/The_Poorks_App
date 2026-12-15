@@ -26,9 +26,9 @@ Per configurare la distribuzione:
 
 [![Android CI and latest APK](https://github.com/regaloLiuk/The_Poorks_App/actions/workflows/android-release.yml/badge.svg)](https://github.com/regaloLiuk/The_Poorks_App/actions/workflows/android-release.yml)
 
-**[Scarica l'ultima versione APK](https://github.com/regaloLiuk/The_Poorks_App/releases/latest/download/app-debug.apk)**
+**[Scarica l'ultima versione APK](https://github.com/regaloLiuk/The_Poorks_App/releases/latest/download/app-release.apk)**
 
-Il link punta sempre alla build più recente pubblicata automaticamente da GitHub Actions dopo ogni aggiornamento di `main`. L'APK è firmato con la chiave di debug Android: sul dispositivo abilita **Installa app sconosciute** per il browser o il gestore download.
+Il link punta sempre alla build più recente pubblicata automaticamente da GitHub Actions dopo ogni aggiornamento di `main`. L'APK è firmato con la chiave di release del progetto, così i nuovi aggiornamenti si installano sopra l'app esistente senza perdere i dati: sul dispositivo abilita **Installa app sconosciute** per il browser o il gestore download.
 
 ---
 
@@ -134,7 +134,12 @@ Il workflow [`.github/workflows/android-release.yml`](.github/workflows/android-
 2. In **Variables** (oppure in **Secrets**) crea:
    * `SUPABASE_URL`: URL pubblico del progetto Supabase.
    * `SUPABASE_ANON_KEY`: chiave anon pubblica del progetto Supabase.
-3. Abilita in **Settings → Actions → General → Workflow permissions** l'opzione **Read and write permissions**.
-4. Esegui il primo push su `main` oppure avvia manualmente il workflow **Android CI and latest APK**.
+3. In **Secrets** crea le chiavi di firma Android (per mantenere la stessa firma ad ogni aggiornamento):
+   * `ANDROID_KEYSTORE_BASE64`: keystore `.jks` convertito in Base64.
+   * `ANDROID_KEYSTORE_PASSWORD`: password del keystore.
+   * `ANDROID_KEY_ALIAS`: alias della chiave (es. `poorks`).
+   * `ANDROID_KEY_PASSWORD`: password della chiave.
+4. Abilita in **Settings → Actions → General → Workflow permissions** l'opzione **Read and write permissions**.
+5. Esegui il primo push su `main` oppure avvia manualmente il workflow **Android CI and latest APK**.
 
-La release viene aggiornata senza creare una nuova versione ogni volta: il README usa l'URL stabile `releases/latest/download/app-debug.apk`.
+La release viene aggiornata senza creare una nuova versione ogni volta: il README usa l'URL stabile `releases/latest/download/app-release.apk`.
